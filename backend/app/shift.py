@@ -127,8 +127,15 @@ async def _picked(task_id: int) -> dict[str, int]:
     return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
 
 
+async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
+    robot = await fetch_one("SELECT tote FROM robots WHERE id = %s", robot_id)
+    tote = robot["tote"] if robot else []
+    held = {sku: min(n, tote.count(sku)) for sku, n in picked.items()}
+    return {sku: n for sku, n in held.items() if n > 0}
+
+
 async def _return_picks(task: dict, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
-    picked = await _picked(task["id"])
+    picked = await _in_tote(await _picked(task["id"]), robot_id)
     await warehouse.cancel_task(task["id"])
     if not picked:
         return None
@@ -278,5 +285,10 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
     if task["status"] not in OPEN_TASK:
         raise WarehouseError(f"task {task_id} is {task['status']}; only planned or queued tasks can be released")
     picked = await _picked(task_id)
+    returned = await _in_tote(picked, robot_id)
     return_task = await _return_picks(task, task["order_id"], robot_id, conversation_id)
-    return {"cancelled_task": task_id, "order_id": task["order_id"], "returned": picked, "return_task": return_task}
+    gone = {sku: n - returned.get(sku, 0) for sku, n in picked.items() if n > returned.get(sku, 0)}
+    report = {"cancelled_task": task_id, "order_id": task["order_id"], "returned": returned, "return_task": return_task}
+    if gone:
+        report["already_placed_at_dispatch"] = gone
+    return report

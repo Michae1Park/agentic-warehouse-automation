@@ -137,6 +137,11 @@ class TaskExecutor:
                 result = await getattr(self, f"_do_{step['action']}")(task, step)
             except RobotError as err:
                 raise StepFailed(err.code, str(err)) from err
+            except (StepFailed, TaskPaused):
+                raise
+            except Exception as err:
+                log.exception("step %s of task %s crashed", step["id"], task["id"])
+                raise StepFailed("step_error", repr(err)) from err
         except StepFailed as failure:
             await fetch_one(
                 "UPDATE task_steps SET status = 'failed', finished_at = now(), result = %s WHERE id = %s RETURNING id",
