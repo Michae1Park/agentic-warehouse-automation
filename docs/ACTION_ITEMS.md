@@ -295,5 +295,7 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Decision: `plan_shift` is recipe-in-code (the agent only has to call it), so its rows are the **ceiling**, not an agent result. Macros per scenario don't scale; tools should compute, the agent should decide
 - [x] `allocate_preview(dispatch_location)` (flag `agent_preview`, config `full-pol-preview`): read-only version of the same priority allocation; proposes dispatch / resume / in_flight / manual / short per order, unstarted tasks, leftover supply and receiving surplus. The agent carries it out with the ordinary tools
 - [ ] LLM ablation (running, T=0.3, 32k context so H2 compaction can trigger): `--configs pol full-pol pol-alloc full-pol-alloc full-pol-alloc-auto --scenarios stress stress_xl --trials 10`, then `full-pol-preview` (same out dir `agent_policies_t03_32k`). Check `stress pol #3`: the backend was recreated mid-trial
+- [x] `release_task(task_id)` (offered whenever policies are on): cancels a task and returns its picked units to shelves, the one step only `plan_shift` could do. Closes the capability gap so preview vs ceiling measures reasoning only
+- [ ] Rerun with `release_task`: `--configs pol full-pol full-pol-preview` → `agent_release_t03_32k` (queued after the ablation; the first run's `pol`/`full-pol` rows lack the tool)
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
