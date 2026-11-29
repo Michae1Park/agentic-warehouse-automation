@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
-from .agent.loop import notify_task_finished
+from .agent.loop import notify_task_finished, recover
 from .config import settings
 from .db import pool
 from .events import hub
@@ -24,6 +24,7 @@ async def lifespan(app: FastAPI):
         gateways[robot_id] = robot
         executor = TaskExecutor(robot, on_task_finished=notify_task_finished)
         workers.append(asyncio.create_task(executor.run_forever()))
+    workers.append(asyncio.create_task(recover()))
     yield
     for worker in workers:
         worker.cancel()

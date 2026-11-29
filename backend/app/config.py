@@ -31,6 +31,16 @@ class Settings(BaseSettings):
     push_policy: str = "expert"
     vlm_grounding: bool = True
     isaac_url: str = "http://localhost:8020"
+    agent_token_budget: int = 0
+    agent_time_budget_s: float = 0
+    agent_allowed_tiers: set[str] = {"read", "plan", "actuate", "destructive"}
+    agent_approval_tiers: set[str] = {"destructive"}
+    approval_timeout_s: float = 300
+    injection_defense: bool = True
+    gpu_cost_per_hour: float = 1.0
+    otel_endpoint: str = ""
+    sim_scenario: str = "default"
+    sim_seed: int = 0
 
 
 settings = Settings()
