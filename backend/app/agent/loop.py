@@ -22,6 +22,7 @@ RECIPES = (PROMPTS / "recipes.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
 POLICIES = (PROMPTS / "policies.md").read_text().strip()
 ALLOCATOR = (PROMPTS / "allocator.md").read_text().strip()
+PREVIEW = (PROMPTS / "preview.md").read_text().strip()
 
 
 def system_prompt() -> str:
@@ -34,6 +35,8 @@ def system_prompt() -> str:
         parts.append(POLICIES)
     if settings.agent_allocator:
         parts.append(ALLOCATOR)
+    if settings.agent_preview:
+        parts.append(PREVIEW)
     return "\n\n".join(parts)
 
 

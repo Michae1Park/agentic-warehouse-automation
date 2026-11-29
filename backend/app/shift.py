@@ -33,21 +33,37 @@ def _paused(task: dict) -> bool:
     return task["status"] == "planned" and (task["error"] or "").startswith("item_not_found")
 
 
-async def _release(orders: list[dict]) -> list[int]:
-    released = []
-    for order in orders:
-        for task in order["tasks"]:
-            if task["status"] in OPEN_TASK and not task["error"] and not await _has_picks(task["id"]):
-                await warehouse.cancel_task(task["id"])
-                released.append(task["id"])
-        order["tasks"] = [t for t in order["tasks"] if t["id"] not in released]
+async def _releasable(orders: list[dict]) -> list[int]:
+    task_ids = [task["id"] for order in orders for task in order["tasks"]
+                if task["status"] in OPEN_TASK and not task["error"] and not await _has_picks(task["id"])]
     for task in await fetch_all(
             """SELECT DISTINCT t.id FROM tasks t JOIN task_steps s ON s.task_id = t.id
                WHERE t.kind = 'replenishment' AND t.status IN ('planned', 'queued') AND s.action = 'pick'
                  AND s.status = 'pending' AND s.args->>'location_id' = %s""", RECEIVING):
-        await warehouse.cancel_task(task["id"])
-        released.append(task["id"])
+        task_ids.append(task["id"])
+    return task_ids
+
+
+def _drop_tasks(orders: list[dict], task_ids: list[int]) -> None:
+    for order in orders:
+        order["tasks"] = [t for t in order["tasks"] if t["id"] not in task_ids]
+
+
+async def _release(orders: list[dict]) -> list[int]:
+    released = await _releasable(orders)
+    for task_id in released:
+        await warehouse.cancel_task(task_id)
+    _drop_tasks(orders, released)
     return released
+
+
+async def _reserved_by(task_ids: list[int]) -> dict[str, int]:
+    rows = await fetch_all(
+        """SELECT args->>'sku' AS sku,
+                  SUM((args->>'quantity')::int - COALESCE((args->>'picked')::int, 0))::INT AS n
+           FROM task_steps WHERE task_id = ANY(%s) AND action = 'pick'
+             AND status IN ('pending', 'running', 'failed') GROUP BY 1""", task_ids)
+    return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
 
 
 async def _supply() -> dict[str, int]:
@@ -142,10 +158,7 @@ async def _wait(task_ids: list[int], timeout_s: float = 600) -> None:
     raise WarehouseError(f"returning picked units (tasks {task_ids}) did not finish in time")
 
 
-async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
-    orders = await _orders(dock)
-    released = await _release(orders)
-    supply = await _supply()
+async def _decide(orders: list[dict], supply: dict[str, int]) -> list[dict]:
     decisions = []
     for order in orders:
         paused = next((t for t in order["tasks"] if _paused(t)), None)
@@ -163,6 +176,15 @@ async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> d
         else:
             short = {sku: n - supply.get(sku, 0) for sku, n in needs.items() if supply.get(sku, 0) < n}
             decisions.append({"order": order, "action": "short", "paused": paused, "short": short})
+
+    return decisions
+
+
+async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
+    orders = await _orders(dock)
+    released = await _release(orders)
+    supply = await _supply()
+    decisions = await _decide(orders, supply)
 
     abandoned = [d for d in decisions if d["action"] == "short" and d["paused"]]
     if abandoned:
@@ -207,3 +229,43 @@ async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> d
             report["flagged"].append({**entry, "reason": missing})
     report["put_away"] = await _put_away(robot_id, conversation_id)
     return report
+
+
+async def _receiving() -> dict[str, int]:
+    rows = await fetch_all(
+        """SELECT i.sku, (i.quantity - i.reserved)::INT AS n FROM inventory i JOIN products p ON p.sku = i.sku
+           WHERE i.location_id = %s AND i.quantity > i.reserved AND p.robot_pickable""", RECEIVING)
+    return {r["sku"]: r["n"] for r in rows}
+
+
+async def allocate_preview(dock: str) -> dict:
+    orders = await _orders(dock)
+    releasable = await _releasable(orders)
+    kept = {t["id"]: o["id"] for o in orders for t in o["tasks"] if t["id"] in releasable}
+    _drop_tasks(orders, releasable)
+    supply = await _supply()
+    for sku, n in (await _reserved_by(releasable)).items():
+        supply[sku] = supply.get(sku, 0) + n
+    decisions = await _decide(orders, supply)
+
+    proposal = []
+    for d in decisions:
+        order = d["order"]
+        entry = {"order_id": order["id"], "priority": order["priority"], "action": d["action"]}
+        unstarted = [t for t, o in kept.items() if o == order["id"]]
+        if unstarted:
+            entry["unstarted_tasks"] = unstarted
+        if d.get("paused"):
+            entry["paused_task"] = d["paused"]["id"]
+            if d["action"] == "short":
+                entry["paused_task_picked"] = await _picked(d["paused"]["id"])
+        if d["action"] == "short":
+            entry["short"] = d["short"]
+        if d["action"] == "in_flight":
+            entry["task_id"] = d["task_id"]
+        proposal.append(entry)
+    receiving = await _receiving()
+    surplus = {sku: min(n, supply.get(sku, 0)) for sku, n in receiving.items() if supply.get(sku, 0) > 0}
+    replenishment = [t for t in releasable if t not in kept]
+    return {"dock": dock, "orders": proposal, "unallocated_supply": {k: v for k, v in supply.items() if v > 0},
+            "receiving_surplus": surplus, "unstarted_receiving_put_aways": replenishment}

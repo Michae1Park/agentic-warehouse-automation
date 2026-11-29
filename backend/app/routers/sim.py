@@ -29,6 +29,7 @@ class ResetRequest(BaseModel):
     agent_recipes: bool = True
     agent_policies: bool = False
     agent_allocator: bool = False
+    agent_preview: bool = False
     agent_temperature: float = 0.2
     agent_harness: list[str] = []
     cancel_queued: bool = False
@@ -75,6 +76,7 @@ async def reset(request: ResetRequest, http_request: Request):
     settings.agent_recipes = request.agent_recipes
     settings.agent_policies = request.agent_policies
     settings.agent_allocator = request.agent_allocator
+    settings.agent_preview = request.agent_preview
     settings.agent_temperature = request.agent_temperature
     settings.agent_harness = set(request.agent_harness)
     settings.sim_time_scale = request.time_scale
