@@ -269,3 +269,14 @@ async def allocate_preview(dock: str) -> dict:
     replenishment = [t for t in releasable if t not in kept]
     return {"dock": dock, "orders": proposal, "unallocated_supply": {k: v for k, v in supply.items() if v > 0},
             "receiving_surplus": surplus, "unstarted_receiving_put_aways": replenishment}
+
+
+async def release_task(task_id: int, robot_id: str, conversation_id: str | None) -> dict:
+    task = await fetch_one("SELECT id, order_id, status FROM tasks WHERE id = %s", task_id)
+    if not task:
+        raise WarehouseError(f"task {task_id} not found")
+    if task["status"] not in OPEN_TASK:
+        raise WarehouseError(f"task {task_id} is {task['status']}; only planned or queued tasks can be released")
+    picked = await _picked(task_id)
+    return_task = await _return_picks(task, task["order_id"], robot_id, conversation_id)
+    return {"cancelled_task": task_id, "order_id": task["order_id"], "returned": picked, "return_task": return_task}

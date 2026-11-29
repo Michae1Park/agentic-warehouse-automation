@@ -82,6 +82,10 @@ async def allocate_preview(ctx: ToolContext, dispatch_location: str):
     return await shift.allocate_preview(dispatch_location)
 
 
+async def release_task(ctx: ToolContext, task_id: int):
+    return await shift.release_task(task_id, ctx.robot_id, ctx.conversation_id)
+
+
 async def dispatch_task(ctx: ToolContext, task_id: int):
     return await warehouse.dispatch_task(task_id)
 
@@ -279,10 +283,19 @@ PREVIEW_TOOL = Tool(
             ["dispatch_location"]),
     allocate_preview,
 )
+RELEASE_TOOL = Tool(
+    "release_task",
+    "Cancel a planned or queued task (e.g. one paused on missing stock that you are abandoning) and, if it already "
+    "picked units, create and dispatch a return task that stows them back on shelves; the order's picked quantities "
+    "are reset so its stock can be reallocated. Call wait_for_task on the return task before reallocating that stock.",
+    _params({"task_id": TASK_ID}, ["task_id"]),
+    release_task,
+)
 PLAN_TOOLS = harness.plan_tools(Tool, _params)
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL]}
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL, RELEASE_TOOL]}
 
 
 def active_tools() -> list[Tool]:
     tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else []) + ([PREVIEW_TOOL] if settings.agent_preview else [])
+    tools += [RELEASE_TOOL] if settings.agent_policies else []
     return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools
