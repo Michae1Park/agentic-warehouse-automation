@@ -292,6 +292,8 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 
 **Results**
 - [x] No-LLM check (scripted driver calls `plan_shift` at start and on each pause, scored by `score_stress`): `stress` 10/10, `stress_xl` 10/10 (7/10 before the return-to-shelf fix)
-- [ ] LLM ablation: `--configs pol full-pol pol-alloc full-pol-alloc full-pol-alloc-auto --scenarios stress stress_xl --trials 10`
+- [x] Decision: `plan_shift` is recipe-in-code (the agent only has to call it), so its rows are the **ceiling**, not an agent result. Macros per scenario don't scale; tools should compute, the agent should decide
+- [x] `allocate_preview(dispatch_location)` (flag `agent_preview`, config `full-pol-preview`): read-only version of the same priority allocation; proposes dispatch / resume / in_flight / manual / short per order, unstarted tasks, leftover supply and receiving surplus. The agent carries it out with the ordinary tools
+- [ ] LLM ablation (running, T=0.3, 32k context so H2 compaction can trigger): `--configs pol full-pol pol-alloc full-pol-alloc full-pol-alloc-auto --scenarios stress stress_xl --trials 10`, then `full-pol-preview` (same out dir `agent_policies_t03_32k`). Check `stress pol #3`: the backend was recreated mid-trial
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
