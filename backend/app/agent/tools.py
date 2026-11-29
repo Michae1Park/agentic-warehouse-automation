@@ -251,6 +251,12 @@ TOOLS = [
          "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap.",
          _params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
          reallocate_pick),
+    Tool("release_task",
+         "Cancel a planned or queued task (e.g. one paused on missing stock that you are abandoning) and, if it already "
+         "picked units, create and dispatch a return task that stows them back on shelves; the order's picked "
+         "quantities are reset so its stock can be reallocated. Call wait_for_task on the return task before "
+         "reallocating that stock.",
+         _params({"task_id": TASK_ID}, ["task_id"]), release_task),
     Tool("cancel_task", "Cancel a planned or queued task and release its inventory reservations.",
          _params({"task_id": TASK_ID}, ["task_id"]), cancel_task),
     Tool("list_exceptions", "List operational exceptions.",
@@ -283,19 +289,10 @@ PREVIEW_TOOL = Tool(
             ["dispatch_location"]),
     allocate_preview,
 )
-RELEASE_TOOL = Tool(
-    "release_task",
-    "Cancel a planned or queued task (e.g. one paused on missing stock that you are abandoning) and, if it already "
-    "picked units, create and dispatch a return task that stows them back on shelves; the order's picked quantities "
-    "are reset so its stock can be reallocated. Call wait_for_task on the return task before reallocating that stock.",
-    _params({"task_id": TASK_ID}, ["task_id"]),
-    release_task,
-)
 PLAN_TOOLS = harness.plan_tools(Tool, _params)
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL, RELEASE_TOOL]}
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL]}
 
 
 def active_tools() -> list[Tool]:
     tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else []) + ([PREVIEW_TOOL] if settings.agent_preview else [])
-    tools += [RELEASE_TOOL] if settings.agent_policies else []
     return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools
