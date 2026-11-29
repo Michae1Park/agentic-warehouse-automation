@@ -136,6 +136,55 @@ def write_trace(path: Path, row: dict, messages: list[dict]) -> None:
     path.with_suffix(".json").write_text(json.dumps({"row": row, "messages": messages}, indent=1, default=str))
 
 
+def usage(runs: list[dict]) -> dict:
+    return {key: sum(r.get(key) or 0 for r in runs) for key in ("prompt_tokens", "completion_tokens", "llm_ms", "tool_ms")}
+
+
+def generic_checks(conversation: str, runs: list[dict], state: dict) -> dict[str, bool]:
+    return {
+        "every run finished normally": all(r.get("stop_reason") == "completed" for r in runs),
+        "no task failed": not any(t["status"] == "failed" for t in state["tasks"]
+                                  if t.get("conversation_id") in (None, conversation)),
+        "no task left paused": not any(t["status"] in ("planned", "queued", "running") for t in state["tasks"]),
+        "no unresolved subgoal": not any(e.get("type") == UNRESOLVED for e in state["exceptions"]),
+    }
+
+
+def replay_cases(args) -> None:
+    out = Path(args.out)
+    (out / "traces").mkdir(parents=True, exist_ok=True)
+    rows = []
+    for path in sorted(Path(args.cases).glob("*.json")):
+        case = json.loads(path.read_text())
+        for trial in range(args.trials):
+            request(args.api, "/api/sim/reset", {"seed": case["seed"], "scenario": case["scenario"],
+                                                 "time_scale": args.time_scale, "agent_approval_tiers": [],
+                                                 "agent_temperature": args.temperature, "llm_thinking": args.thinking,
+                                                 "cancel_queued": True})
+            conversation = f"case-{case['id']}-{trial}-{uuid.uuid4().hex[:6]}"
+            started = time.time()
+            try:
+                request(args.api, f"/api/agent/conversations/{conversation}/messages", {"content": case["request"]})
+                settled = settle(args.api, conversation, args.limit_s)
+            except Exception as error:
+                settled = False
+                print(f"  error: {error}", flush=True)
+            state = snapshot(args.api)
+            runs = [r for r in request(args.api, "/api/agent/runs?limit=200") if r["conversation_id"] == conversation]
+            checks = generic_checks(conversation, runs, state)
+            if case["scenario"] in SCENARIOS and case["scenario"] not in STRESS:
+                checks.update(score(case["scenario"], state))
+            row = {"scenario": case["id"], "variant": "case", "trial": trial, "settled": settled, "checks": checks,
+                   "success": settled and all(checks.values()), "source_run": case["source_run"],
+                   "reason": case["reason"], "tool_calls": sum(r.get("tool_calls") or 0 for r in runs),
+                   "turns": len(runs), "wall_s": round(time.time() - started, 1), **usage(runs)}
+            messages = request(args.api, f"/api/agent/conversations/{conversation}/messages")
+            write_trace(out / "traces" / f"{case['id']}-{trial}", row, messages)
+            rows.append(row)
+            print(f"{case['id']:24s} #{trial} success={row['success']} {checks}", flush=True)
+            (out / "case_results.json").write_text(json.dumps(rows, indent=2))
+
+
 def score(scenario: str, state: dict) -> dict[str, bool]:
     status = {i: o["status"] for i, o in state["orders"].items()}
     stock = state["stock"]
@@ -180,9 +229,13 @@ def main() -> None:
     parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--limit-s", type=float, default=900)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--thinking", action="store_true", help="enable the model's thinking mode")
+    parser.add_argument("--cases", help="directory of harvested eval cases (eval/harvest_cases.py) to replay")
     parser.add_argument("--out", default=str(Path(__file__).parent / "results" / "agent"))
     args = parser.parse_args()
 
+    if args.cases:
+        return replay_cases(args)
     out = Path(args.out)
     (out / "traces").mkdir(parents=True, exist_ok=True)
     results = out / "agent_results.json"
@@ -204,7 +257,8 @@ def main() -> None:
                                                      "agent_allocator": "allocator" in FEATURES.get(variant, set()),
                                                      "agent_preview": "preview" in FEATURES.get(variant, set()),
                                                      "agent_temperature": args.temperature,
-                                                             "cancel_queued": True})
+                                                     "agent_approval_tiers": [], "llm_thinking": args.thinking,
+                                                     "cancel_queued": True})
                 initial = snapshot(args.api) if scenario in STRESS else None
                 conversation = f"eval-{scenario}-{variant}-{trial}-{uuid.uuid4().hex[:6]}"
                 started = time.time()
@@ -217,13 +271,15 @@ def main() -> None:
                 state = snapshot(args.api)
                 checks = (score_stress(initial, reset["missing_stock"], state) if scenario in STRESS
                           else score(scenario, state))
-                runs = request(args.api, "/api/agent/runs?limit=200")
+                runs = [r for r in request(args.api, "/api/agent/runs?limit=200") if r["conversation_id"] == conversation]
+                config = request(args.api, "/api/agent/config")
                 messages = request(args.api, f"/api/agent/conversations/{conversation}/messages")
                 row = {
                     "scenario": scenario, "variant": variant, "trial": trial, "temperature": args.temperature, "settled": settled,
                     "success": settled and all(checks.values()), "checks": checks,
                     "tool_calls": sum(r.get("tool_calls") or 0 for r in runs),
                     "turns": len(runs), "wall_s": round(time.time() - started, 1),
+                    "model": config["model"], "thinking": config["thinking"], **usage(runs),
                     "tools": [c["function"]["name"] for m in messages for c in (m.get("tool_calls") or [])],
                     "harness": CONFIGS.get(variant, []),
                     "peak_prompt_tokens": max((r.get("peak_prompt_tokens") or 0 for r in runs), default=0),
