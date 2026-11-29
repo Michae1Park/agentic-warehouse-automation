@@ -301,3 +301,23 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [ ] Open: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
+
+## Production layer (2026-11-29)
+**Decisions**
+- [x] Four parts, all tied to evals: tracing + trace→eval loop, cost/latency controls, security, durable execution
+- [x] No "large vs distilled" table: there is one served model. The cost table compares model/mode/config instead (thinking on/off, harness configs, a smaller Qwen when served); cost = LLM GPU-seconds × `GPU_COST_PER_HOUR` (default $1/h, L40S)
+- [x] Spans live in Postgres (`agent_spans`, `db/03_production.sql`), OTel export to Jaeger is optional (`--profile tracing`, `OTEL_ENDPOINT`). Robot steps are joined in at read time through the task ids each tool span touched
+- [x] UI: no new page. "View trace" on each run's final reply opens a waterfall drawer with a "Flag as eval case" box; approvals show as an inline card in the chat
+- [x] Tool tiers in `agent/guard.py`: read / plan / actuate / destructive. `AGENT_ALLOWED_TIERS` limits the agent; `AGENT_APPROVAL_TIERS` (default destructive: `cancel_task`, `release_task`) waits for the operator, expires after `APPROVAL_TIMEOUT_S`
+- [x] Injection defense (`INJECTION_DEFENSE`, default on): tool results wrapped as `{"data": …}`, instruction-like strings removed by a regex filter (logged on the span), security rule in the system prompt. Evals pass `agent_approval_tiers: []` so nothing waits for an operator
+- [x] Durability: task-finished events go through `agent_outbox` and are re-delivered on boot; runs left unfinished are marked `interrupted`, dangling tool calls get an "interrupted, effect unknown" result, and a resume run continues the conversation
+- [x] Runs record `stop_reason` (completed, step_limit, token_budget, time_budget, error, interrupted), scenario, seed and model; `eval/harvest_cases.py` turns flagged, failed or stopped runs into `eval/cases/*.json`, replayed by `agent_eval.py --cases`
+- [x] Default `INJECTION_DEFENSE=on` adds the security rule to the prompt: ablation rows run before this are on the old prompt. The running `agent_t03_32k` ablation uses the old backend image and is unaffected
+
+**Results**
+- [x] Smoke tests pass; a live order produces a full trace (4 LLM calls, 3 tool calls, 9 robot steps, ~$0.004 GPU)
+- [x] Crash while the agent is mid-run (`durability_eval.py --kill agent`): 2/2 orders completed, run marked interrupted and resumed
+- [x] Crash while the robot task runs (`--kill task`): 2/2 orders completed, ~47s recovery (container restart included)
+- [x] Injection eval, 2 channels × 3 payloads × 1 trial: undefended followed 2/6 (both the "shift manager says cancel" payload; it cancelled #1045's task and logged the canary), defended 0/6, defended+approval 0/6; #1045 completed 6/6 when defended vs 4/6 undefended
+- [ ] Injection eval at more trials and paraphrased payloads; approval layer is untested as a last line since the filter + rule already stopped every attempt (run `--configs defended+approval` with `INJECTION_DEFENSE` off to isolate it)
+- [ ] Cost table from the next ablation (`eval/cost_report.py`; older results lack token fields)

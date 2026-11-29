@@ -43,6 +43,35 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 | **Exception handling** | Failed pick, blocked path, missing stock | • Executor retries the pick and replans the path<br>• Missing stock pauses the task; the agent reallocates or escalates |
 
 <details>
+<summary><b>Feature status</b></summary>
+
+✅ done · 🧪 built, eval pending · ⏸️ paused
+
+| Area | Feature | Status | Where |
+|---|---|---|---|
+| **Agent** | Tool-calling loop on Qwen3.8-27B with 18 typed tools | ✅ | `backend/app/agent/loop.py`, `tools.py` |
+| | Long-horizon harness: plan, anchor, completion check, replan | ✅ | `agent/harness.py` |
+| | Priority allocator (`plan_shift`) and read-only `allocate_preview` | 🧪 | `agent/tools.py` |
+| **Execution** | Persistent task state machine with retries, pauses and resume | ✅ | `executor.py` |
+| | Cross-dock, reallocation, release and put-away of surplus | ✅ | `warehouse.py` |
+| **Perception** | VLM bin checks, tote audit, language grounding | ✅ | `perception.py` |
+| | Learned grasp and push policies (SmolVLA, diffusion) | ⏸️ | `vla/` |
+| **Tracing** | A span per run, LLM call, tool call, approval and harness step, with tokens and latency; robot steps joined in | ✅ | `agent/trace.py`, `agent_spans` |
+| | Trace drawer in the chat: waterfall, totals, GPU cost estimate | ✅ | `frontend/.../TraceDrawer.tsx` |
+| | Optional OpenTelemetry export to Jaeger (`--profile tracing`) | ✅ | `OTEL_ENDPOINT` |
+| **Cost & latency** | Token and wall-clock budget per request, clean stop with a reason | ✅ | `AGENT_TOKEN_BUDGET`, `AGENT_TIME_BUDGET_S` |
+| | Cost, latency and quality per model and mode | 🧪 | `eval/cost_report.py` |
+| **Security** | Tool permission tiers: read, plan, actuate, destructive | ✅ | `agent/guard.py` |
+| | Operator approval card for destructive tools (cancel, release) | ✅ | `AGENT_APPROVAL_TIERS` |
+| | Prompt-injection defense: data wrapping, instruction filter, security rule | ✅ | `agent/guard.py` |
+| | Prompt-injection eval: planted instructions in order and exception text | 🧪 | `eval/injection_eval.py` |
+| **Durability** | Event outbox: task-finished events survive a crash | ✅ | `agent_outbox` |
+| | Interrupted runs resume after a restart | ✅ | `loop.recover()`, `eval/durability_eval.py` |
+| **Eval loop** | Flagged or failed runs become replayable eval cases | ✅ | `eval/harvest_cases.py`, `agent_eval.py --cases` |
+
+</details>
+
+<details>
 <summary><b>Execution trace (end-of-shift dispatch)</b></summary>
 
 **Request:** *"Get all pending DISPATCH-1 orders out before the truck leaves."* (24 tool calls over 6 turns)
