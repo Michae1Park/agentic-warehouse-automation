@@ -282,3 +282,16 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [ ] Next: deterministic `plan_shift` allocator on top of the full harness, as its own ablation row; it targets the remaining priority failure
 - [ ] Next: test H2 with a smaller context window (e.g. 32k) or a longer scenario, so compaction actually triggers
 - [ ] Consider: cut plan-update overhead (e.g. auto-close subgoals whose check passes) to bring tool calls back toward the baseline
+
+## Recipes → policies + allocator (2026-11-29)
+**Decisions**
+- [x] Recipes are split: tool how-tos move into tool descriptions, rules become `prompts/policies.md` (end states, no step sequences), procedures move into code. Flags `agent_policies`, `agent_allocator`; recipes stay only as the old comparison row
+- [x] `plan_shift(dispatch_location)` (`backend/app/shift.py`): greedy by priority over current stock (shelves + receiving); cancels queued work that hasn't started, resumes or abandons paused tasks, flags shortages and manual orders, puts away receiving surplus. Idempotent; the agent calls it again after each stock change
+- [x] An abandoned paused task's already-picked units go back to a shelf (return task) before reallocation; without this the tote kept units a later P1 order needed
+- [x] With H1 on, `plan_shift` writes the plan itself (one subgoal per order, put-away and other-dock order). New harness flag `autoclose`: subgoals whose check passes close automatically each turn
+
+**Results**
+- [x] No-LLM check (scripted driver calls `plan_shift` at start and on each pause, scored by `score_stress`): `stress` 10/10, `stress_xl` 10/10 (7/10 before the return-to-shelf fix)
+- [ ] LLM ablation: `--configs pol full-pol pol-alloc full-pol-alloc full-pol-alloc-auto --scenarios stress stress_xl --trials 10`
+- [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
+
