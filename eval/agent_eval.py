@@ -22,6 +22,13 @@ CONFIGS = {
     "full": ["plan", "anchor", "check", "replan"], "full-h1": ["anchor", "check", "replan"],
     "full-h2": ["plan", "check", "replan"], "full-h3": ["plan", "anchor", "replan"],
     "full-h4": ["plan", "anchor", "check"],
+    "pol": [], "pol-alloc": [], "full-pol": ["plan", "anchor", "check", "replan"],
+    "full-pol-alloc": ["plan", "anchor", "check", "replan"],
+    "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
+}
+FEATURES = {
+    "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
+    "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
 }
 
 
@@ -191,6 +198,8 @@ def main() -> None:
                 reset = request(args.api, "/api/sim/reset", {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
                                                      "agent_recipes": variant == "recipes",
                                                      "agent_harness": CONFIGS.get(variant, []),
+                                                     "agent_policies": "policies" in FEATURES.get(variant, set()),
+                                                     "agent_allocator": "allocator" in FEATURES.get(variant, set()),
                                                      "agent_temperature": args.temperature,
                                                              "cancel_queued": True})
                 initial = snapshot(args.api) if scenario in STRESS else None
