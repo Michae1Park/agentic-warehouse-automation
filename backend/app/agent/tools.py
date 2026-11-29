@@ -284,7 +284,8 @@ PREVIEW_TOOL = Tool(
     "order for a dispatch area, as if unstarted tasks were cancelled. Per order it proposes dispatch, resume (a task "
     "paused on missing stock), in_flight, manual (non-robot-pickable item) or short (with the missing units and, for "
     "a paused task, the units it already picked). Also lists unstarted tasks, stock left after allocation and "
-    "receiving surplus. It changes nothing: you decide and act with the other tools.",
+    "receiving surplus. It changes nothing: you decide and act with the other tools. Call it before acting on a "
+    "dispatch area's orders and again after any stock change.",
     _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
             ["dispatch_location"]),
     allocate_preview,
