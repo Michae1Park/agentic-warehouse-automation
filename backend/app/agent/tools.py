@@ -5,7 +5,8 @@ from typing import Any
 import asyncio
 import time
 
-from .. import warehouse
+from .. import shift, warehouse
+from ..config import settings
 from ..db import fetch_all, fetch_one
 from . import harness
 
@@ -68,6 +69,13 @@ async def plan_fulfillment(ctx: ToolContext, order_id: int, dispatch_location: s
                            include_receiving: bool = False):
     return await warehouse.plan_fulfillment(order_id, ctx.robot_id, dispatch_location, ctx.conversation_id,
                                             include_receiving)
+
+
+async def plan_shift(ctx: ToolContext, dispatch_location: str):
+    report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id)
+    if harness.on(harness.PLAN):
+        report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
+    return report
 
 
 async def dispatch_task(ctx: ToolContext, task_id: int):
@@ -185,8 +193,9 @@ TOOLS = [
     Tool("get_robot_status", "Get the picking robot's status, position, battery and tote contents.",
          _params(), get_robot_status),
     Tool("plan_fulfillment",
-         "Reserve inventory for a pending order and create a pick task with an optimized route. "
-         "Fails with a reason if stock is insufficient. Does not move the robot.",
+         "Reserve inventory for a pending order and create a pick task with an optimized route; send it with "
+         "dispatch_task. Fails with a reason if stock is insufficient; if the shortfall is waiting in receiving, plan "
+         "again with include_receiving=true to cross-dock it. Does not move the robot.",
          _params({"order_id": ORDER_ID, "dispatch_location": {
              "type": "string", "description": "Dispatch area, e.g. DISPATCH-1. Defaults to the order's assigned area."},
              "include_receiving": {"type": "boolean", "description":
@@ -202,12 +211,15 @@ TOOLS = [
          "Give explicit location_ids or an aisle; with neither, all storage bins are counted.",
          _params({"location_ids": {"type": "array", "items": {"type": "string"}}, "aisle": {"type": "string"}}),
          inspect_inventory),
-    Tool("relocate_stock", "Plan a task moving units of a SKU from one storage location to another.",
+    Tool("relocate_stock",
+         "Plan a task moving units of a SKU from one storage location to another, e.g. misplaced stock found by a "
+         "cycle count back to the bin where it is recorded short.",
          _params({"sku": PRODUCT, "from_location": LOCATION, "to_location": LOCATION, "quantity": {"type": "integer"}},
                  ["sku", "from_location", "to_location", "quantity"]),
          relocate_stock),
     Tool("replenish_stock",
-         "Plan a replenishment task moving received stock from the staging/receiving area to a storage bin.",
+         "Plan a replenishment task moving received stock from the staging/receiving area to a storage bin. Use it to "
+         "put away receiving units no order needs, into a bin that already holds the SKU.",
          _params({"sku": PRODUCT, "to_location": LOCATION, "quantity": {"type": "integer"},
                   "from_location": {"type": "string", "description": "Defaults to STAGING-1 (receiving)"}},
                  ["sku", "to_location", "quantity"]),
@@ -241,9 +253,21 @@ TOOLS = [
          report_exception),
 ]
 
+SHIFT_TOOL = Tool(
+    "plan_shift",
+    "Allocate stock across every open order for a dispatch area by priority (1 first) and act on it: dispatch each "
+    "order that can be filled (cross-docking from receiving where needed), resume tasks paused on missing stock, "
+    "free stock queued for lower-priority orders when a higher-priority one needs it, flag orders that cannot be "
+    "filled or need manual handling, and put away receiving units no order needs. Idempotent: call it again after "
+    "any stock change (an empty bin, a failed pick) instead of fixing orders one by one.",
+    _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
+            ["dispatch_location"]),
+    plan_shift,
+)
 PLAN_TOOLS = harness.plan_tools(Tool, _params)
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS}
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL]}
 
 
 def active_tools() -> list[Tool]:
-    return TOOLS + PLAN_TOOLS if harness.on(harness.PLAN) else TOOLS
+    tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else [])
+    return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools

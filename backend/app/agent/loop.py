@@ -20,6 +20,8 @@ PROMPTS = Path(__file__).parent / "prompts"
 GENERAL_RULES = (PROMPTS / "general_rules.md").read_text().strip()
 RECIPES = (PROMPTS / "recipes.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
+POLICIES = (PROMPTS / "policies.md").read_text().strip()
+ALLOCATOR = (PROMPTS / "allocator.md").read_text().strip()
 
 
 def system_prompt() -> str:
@@ -28,6 +30,10 @@ def system_prompt() -> str:
         parts.append(HARNESS_PLAN)
     if settings.agent_recipes:
         parts.append(RECIPES)
+    if settings.agent_policies:
+        parts.append(POLICIES)
+    if settings.agent_allocator:
+        parts.append(ALLOCATOR)
     return "\n\n".join(parts)
 
 

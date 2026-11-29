@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     llm_thinking: bool = False
     agent_max_iterations: int = 40
     agent_recipes: bool = True
+    agent_policies: bool = False
+    agent_allocator: bool = False
     agent_temperature: float = 0.2
     agent_harness: set[str] = set()
     llm_context_tokens: int = 65536

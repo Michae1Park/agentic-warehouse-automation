@@ -6,7 +6,7 @@ from ..config import settings
 from ..db import fetch_all, fetch_one
 from ..warehouse import WarehouseError
 
-PLAN, ANCHOR, CHECK, REPLAN = "plan", "anchor", "check", "replan"
+PLAN, ANCHOR, CHECK, REPLAN, AUTOCLOSE = "plan", "anchor", "check", "replan", "autoclose"
 CHECK_TYPES = ("order_dispatched", "order_flagged", "order_untouched", "task_not_paused", "stock_put_away")
 STATUSES = ("open", "in_progress", "done", "failed", "dropped")
 UNFINISHED = ("open", "in_progress", "failed")
@@ -151,6 +151,42 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
     return reply
 
 
+async def sync_shift_plan(conversation_id: str, report: dict) -> dict:
+    subgoals = [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} (P{e['priority']})",
+                 "check": "order_dispatched", "order_id": e["order_id"]}
+                for key in ("dispatched", "resumed", "in_flight") for e in report[key]]
+    subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']}: {e['reason']}",
+                  "check": "order_flagged", "order_id": e["order_id"]} for e in report["flagged"]]
+    subgoals += [{"id": f"put-{m['sku']}", "title": f"put away {m['quantity']} {m['sku']} to {m['to']}",
+                  "check": "stock_put_away", "sku": m["sku"]} for m in report["put_away"]]
+    others = await fetch_all("SELECT id FROM orders WHERE status = 'pending' AND dispatch_location <> %s ORDER BY id",
+                             report["dock"])
+    subgoals += [{"id": f"o{o['id']}", "title": f"order {o['id']} (other dock)", "check": "order_untouched",
+                  "order_id": o["id"]} for o in others]
+    previous = await active_plan(conversation_id)
+    if previous:
+        await fetch_one("UPDATE agent_plans SET active = false WHERE id = %s RETURNING id", previous["id"])
+    plan = await fetch_one(
+        "INSERT INTO agent_plans (conversation_id, objective, reviewed) VALUES (%s, %s, %s) RETURNING id",
+        conversation_id, f"ship {report['dock']} by priority", bool(previous and previous["reviewed"]),
+    )
+    items = [{**s, "depends_on": []} for s in subgoals]
+    await _insert(plan["id"], items)
+    await log_event(conversation_id, "revision", "plan_shift rewrote the plan")
+    return {"plan_id": plan["id"], "subgoals": len(items)}
+
+
+async def auto_close(plan_id: int) -> None:
+    closed = False
+    for s in await plan_subgoals(plan_id):
+        if s["status"] in UNFINISHED and (await verify(s))[0] == "ok":
+            await fetch_one("UPDATE agent_subgoals SET status = 'done', note = COALESCE(note, 'auto-closed'), "
+                            "updated_at = now() WHERE id = %s RETURNING id", s["id"])
+            closed = True
+    if closed:
+        await _progressed(plan_id)
+
+
 async def get_plan(ctx):
     plan = await _require_plan(ctx.conversation_id)
     return {"objective": plan["objective"], "table": render_table(await plan_subgoals(plan["id"]))}
@@ -230,7 +266,11 @@ def render_table(rows: list[dict]) -> str:
 async def plan_message(conversation_id: str) -> str:
     plan = await active_plan(conversation_id)
     if not plan:
-        return "[HARNESS PLAN] No plan yet. Call create_plan before any robot action."
+        first = "plan_shift (it writes the plan) or create_plan" if settings.agent_allocator else "create_plan"
+        return f"[HARNESS PLAN] No plan yet. Call {first} before any robot action."
+    if on(AUTOCLOSE):
+        await auto_close(plan["id"])
+        plan = await active_plan(conversation_id)
     text = f"[HARNESS PLAN] Objective: {plan['objective']}\n{render_table(await plan_subgoals(plan['id']))}"
     if plan["needs_revision"]:
         text += f"\nRevision required before the next robot action: {plan['needs_revision']}"
