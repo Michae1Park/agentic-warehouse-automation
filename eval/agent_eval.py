@@ -25,10 +25,12 @@ CONFIGS = {
     "pol": [], "pol-alloc": [], "full-pol": ["plan", "anchor", "check", "replan"],
     "full-pol-alloc": ["plan", "anchor", "check", "replan"],
     "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
+    "full-pol-preview": ["plan", "anchor", "check", "replan"],
 }
 FEATURES = {
     "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
     "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
+    "full-pol-preview": {"policies", "preview"},
 }
 
 
@@ -175,7 +177,7 @@ def main() -> None:
     parser.add_argument("--configs", nargs="+", choices=list(CONFIGS),
                         help="harness configs to run without recipes; replaces --variants")
     parser.add_argument("--time-scale", type=float, default=20)
-    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--limit-s", type=float, default=900)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--out", default=str(Path(__file__).parent / "results" / "agent"))
@@ -200,6 +202,7 @@ def main() -> None:
                                                      "agent_harness": CONFIGS.get(variant, []),
                                                      "agent_policies": "policies" in FEATURES.get(variant, set()),
                                                      "agent_allocator": "allocator" in FEATURES.get(variant, set()),
+                                                     "agent_preview": "preview" in FEATURES.get(variant, set()),
                                                      "agent_temperature": args.temperature,
                                                              "cancel_queued": True})
                 initial = snapshot(args.api) if scenario in STRESS else None

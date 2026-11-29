@@ -11,9 +11,10 @@ class Settings(BaseSettings):
     agent_recipes: bool = True
     agent_policies: bool = False
     agent_allocator: bool = False
+    agent_preview: bool = False
     agent_temperature: float = 0.2
     agent_harness: set[str] = set()
-    llm_context_tokens: int = 65536
+    llm_context_tokens: int = 32768
     compaction_threshold: float = 0.85
     stall_tool_calls: int = 3
     robot_ids: list[str] = ["amr-01"]
