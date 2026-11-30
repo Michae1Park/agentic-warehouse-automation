@@ -117,17 +117,21 @@ Each row is 10 trials.
 
 ### Thinking budget
 
-**Question:** does letting the model reason before each step fix what the harness doesn't?
+**Question:** does letting the model reason before each step fix what the harness doesn't, and how much slower is it?
 
 Run only if Full doesn't pass 10/10. Separate from the ablation: same setup and the Full harness, with the model's thinking mode on and capped per LLM call (`--thinking --thinking-budget <tokens>`). When the cap is reached, vLLM forces the end of the thinking block. Thinking tokens are not kept in the conversation history, so they don't affect compaction.
 
-| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
-|---|---|---|---|---|---|---|---|---|---|
-| **Full, thinking off** | | | | | | | | | |
-| **Full, thinking ≤ 512 tokens** | | | | | | | | | |
-| **Full, thinking ≤ 1024 tokens** | | | | | | | | | |
+| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 6 Put-away | Wall time / trial | LLM time / trial | Output tokens / LLM call |
+|---|---|---|---|---|---|---|---|
+| **Full, thinking off** | | | | | | | |
+| **Full, thinking ≤ 128 tokens** | | | | | | | |
+| **Full, thinking ≤ 256 tokens** | | | | | | | |
 
-Trials get a 45-minute settle limit instead of 15, since thinking slows each step.
+- **Wall time / trial:** mean time from the request to the shift settling
+- **LLM time / trial:** mean time spent waiting on the model
+- **Output tokens / LLM call:** thinking plus the reply; shows how much of the cap the model uses
+
+**Why these budgets:** decode runs at about 18 tokens/s and a Full trial makes about 160 LLM calls. A full 512-token budget would add up to about 75 minutes per trial and 1024 up to 150, against about 13 minutes today. Trials get a 90-minute settle limit.
 
 ## Stage 2: Domain mechanisms (planned)
 

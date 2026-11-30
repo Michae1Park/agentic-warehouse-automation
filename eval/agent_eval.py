@@ -156,7 +156,8 @@ def write_trace(path: Path, row: dict, messages: list[dict]) -> None:
 
 
 def usage(runs: list[dict]) -> dict:
-    return {key: sum(r.get(key) or 0 for r in runs) for key in ("prompt_tokens", "completion_tokens", "llm_ms", "tool_ms")}
+    return {key: sum(r.get(key) or 0 for r in runs)
+            for key in ("llm_calls", "prompt_tokens", "completion_tokens", "llm_ms", "tool_ms")}
 
 
 def generic_checks(conversation: str, runs: list[dict], state: dict) -> dict[str, bool]:
