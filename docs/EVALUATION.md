@@ -134,6 +134,21 @@ Config `full-pol-alloc-auto`: full harness (H1–H4 + auto-close), policies, all
 - **Caveats:** one trial per seed at T=0.3 (earlier, single seeds flipped between runs); not yet run on `stress_xl` or at T=0.7, so not directly comparable to the tables above
 - Results: [`eval/results/stress_preempt/`](../eval/results/stress_preempt/) (earlier rows: `agent_t03_32k/`, `stress_fixed/`)
 
+### `stress_xl` (same config and setup)
+
+| Row | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls, mean (range) | Peak context, mean | Wall, mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| + reservation + preemption | **6 / 10** | 6 | 10 | 10 | 10 | 10 | 9 | 33 (16–57) | 19k | 332s |
+| + stranded-pick fix | **8 / 10** | 8 | 10 | 10 | 10 | 10 | 10 | 43 (21–180) | 19k | 352s |
+
+The stranded-pick fix was found by the new backend tests: a task whose pick was rerouted off an emptied bin still had its `navigate`/`inspect` steps for that bin, so it went back and paused again.
+
+**What this shows**
+- Seeds 0, 2, 3 and 6 failed before the fix and pass after it; seed 5 flipped the other way, so ±1–2 is run-to-run noise
+- Both remaining failures are priority. In seed 5 the allocator gave the scarce coffee cans to P1 order 3015 (lower id) over P1 order 3017; 3015 later turned out unfillable (a hidden empty bin) and by then P2 orders had taken the stock 3017 needed. Seed 9 is similar, after 180 tool calls
+- No `inventory_check` violations in either run
+- Results: [`eval/results/stress_xl_v2/`](../eval/results/stress_xl_v2/) (earlier row: `stress_xl_preempt/`)
+
 ## Production layer
 
 ### Prompt injection
