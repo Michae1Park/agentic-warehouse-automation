@@ -32,6 +32,7 @@ class ResetRequest(BaseModel):
     agent_preview: bool = False
     agent_temperature: float = 0.2
     agent_harness: list[str] = []
+    compaction_tokens: int | None = None
     cancel_queued: bool = False
     agent_approval_tiers: list[str] | None = None
     agent_allowed_tiers: list[str] | None = None
@@ -85,6 +86,7 @@ async def reset(request: ResetRequest, http_request: Request):
     settings.agent_preview = request.agent_preview
     settings.agent_temperature = request.agent_temperature
     settings.agent_harness = set(request.agent_harness)
+    settings.compaction_tokens = request.compaction_tokens
     settings.sim_time_scale = request.time_scale
     settings.sim_scenario, settings.sim_seed = request.scenario, request.seed
     for name in ("agent_approval_tiers", "agent_allowed_tiers"):

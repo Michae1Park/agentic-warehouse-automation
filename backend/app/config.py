@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     agent_harness: set[str] = set()
     llm_context_tokens: int = 32768
     compaction_threshold: float = 0.8
+    compaction_tokens: int | None = None
     stall_tool_calls: int = 3
     robot_ids: list[str] = ["amr-01"]
     sim_time_scale: float = 1.0

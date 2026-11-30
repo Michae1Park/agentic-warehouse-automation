@@ -509,7 +509,32 @@ async def original_request(conversation_id: str) -> str:
 
 def needs_compaction(last_prompt_tokens: int, added_chars: int) -> bool:
     estimate = last_prompt_tokens + added_chars // 3
-    return estimate >= settings.compaction_threshold * settings.llm_context_tokens
+    trigger = settings.compaction_tokens or settings.compaction_threshold * settings.llm_context_tokens
+    return estimate >= trigger
+
+
+async def state_snapshot(conversation_id: str) -> str:
+    orders = await fetch_all(
+        """SELECT o.id, o.priority, o.status, o.dispatch_location,
+                  EXISTS (SELECT 1 FROM exceptions e WHERE e.order_id = o.id) AS flagged
+           FROM orders o WHERE o.status <> 'completed' OR EXISTS (
+               SELECT 1 FROM tasks t WHERE t.order_id = o.id AND t.conversation_id = %s)
+           ORDER BY o.dispatch_location, o.priority, o.id""", conversation_id)
+    tasks = await fetch_all(
+        "SELECT id, kind, order_id, status, error FROM tasks WHERE status IN ('planned', 'queued', 'running') ORDER BY id")
+    corrected = await fetch_all(
+        """SELECT location_id, sku, SUM(delta)::INT AS delta FROM inventory_transactions
+           WHERE reason = 'cycle_count' GROUP BY 1, 2 ORDER BY 1, 2""")
+    lines = ["Orders (id P status dock flagged):"]
+    lines += [f"- {o['id']} P{o['priority']} {o['status']} {o['dispatch_location']}{' flagged' if o['flagged'] else ''}"
+              for o in orders]
+    lines.append("Open tasks:" if tasks else "Open tasks: none")
+    lines += [f"- task {t['id']} {t['kind']} order {t['order_id']} {t['status']}"
+              + (f" ({t['error'][:120]})" if t["error"] else "") for t in tasks]
+    if corrected:
+        lines.append("Bins corrected by counts this shift:")
+        lines += [f"- {c['sku']} at {c['location_id']}: {c['delta']:+d}" for c in corrected]
+    return "\n".join(lines)
 
 
 async def compact(client, conversation_id: str, messages: list[dict], ids: list[int | None],
@@ -526,11 +551,13 @@ async def compact(client, conversation_id: str, messages: list[dict], ids: list[
         extra_body={"chat_template_kwargs": {"enable_thinking": False}},
     )
     summary = response.choices[0].message.content or ""
-    content = (f"[HARNESS CONTEXT RESET] Earlier messages were compacted.\nOriginal request: "
-               f"{await original_request(conversation_id)}\nSummary so far:\n{summary}\n"
-               "Stock numbers seen before this point may be stale; look them up again before relying on them.")
-    if on(PLAN):
-        content += "\n" + await plan_message(conversation_id)
+    content = f"[CONTEXT COMPACTED] Earlier messages were summarized.\nSummary so far:\n{summary}"
+    if on(ANCHOR):
+        content += (f"\n[HARNESS RE-ANCHOR]\nOriginal request: {await original_request(conversation_id)}\n"
+                    f"Current state (from the database):\n{await state_snapshot(conversation_id)}\n"
+                    "Stock numbers seen before this point may be stale; look them up again before relying on them.")
+        if on(PLAN):
+            content += "\n" + await plan_message(conversation_id)
     upto = max((i for i in ids[1:start] if i is not None), default=None)
     if upto is None:
         return messages, ids
