@@ -5,6 +5,7 @@ Everything runs in simulation. Scripts are in `eval/`, raw results in `eval/resu
 ## Contents
 
 - [Long-horizon agent eval](#long-horizon-agent-eval)
+- [Domain allocator test](#domain-allocator-test)
 - [Production layer](#production-layer)
 - [Component tests](#component-tests)
 
@@ -36,7 +37,7 @@ Orders are priority 1–3, with 1–2 lines of 1–3 units each.
 | **Model** | Qwen3.8-27B (FP8, vLLM), thinking off, T=0.3 |
 | **Context** | 32k window, compacted at 12k (`--compact-at 12000`) |
 | **Prompt** | System prompt + end-state policies (`backend/app/agent/prompts/policies.md`), no recipes |
-| **Tools** | Warehouse tools + `plan_shift` allocator |
+| **Tools** | General warehouse tools only: no `plan_shift` allocator, and `reallocate_pick` does not preempt (both belong to the [allocator test](#domain-allocator-test)) |
 | **Runtime** | Backend from local code, mock robot, `backend/tests/` passing |
 
 ### Scoring
@@ -78,7 +79,7 @@ Run on `stress_xl` only, 10 trials per row.
 
 | | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
 |---|---|---|---|---|---|---|---|---|---|
-| **Baseline** | **4** | 6 | 9 | 10 | 10 | 10 | 8 | 22 | 0.4 |
+| **Baseline** | | | | | | | | | |
 | **Full** | | | | | | | | | |
 | **Full − H1** | | | | | | | | | |
 | **Full − H2** | | | | | | | | | |
@@ -93,9 +94,29 @@ All rows use the same 12k compaction trigger (`--compact-at 12000`), low enough 
 - Compactions confirm the 12k trigger fired; a row with near-zero compactions says nothing about H2
 
 **Configs** (`--configs`)
-- Baseline: `pol-alloc`
-- Full: `full-pol-alloc-auto`
+- Baseline: `pol`
+- Full: `full-pol-auto`
 - Full − H#: `full-no-plan`, `full-no-anchor`, `full-no-check`, `full-no-replan`, `full-no-autoclose`
+
+## Domain allocator test
+
+**Question:** how far does a domain-specific solver get, as the fallback if the general agent can't be improved enough?
+
+This is what a production deployment would typically do: hand the hard, domain-specific part to code. It is kept out of the ablation because it hands the agent the answer instead of testing its reasoning.
+
+**What the allocator adds** (`agent_allocator` on)
+- `plan_shift(dispatch_location)` (`backend/app/shift.py`): allocates stock to orders by priority, cancels unstarted work, resumes or abandons paused tasks, flags shortages and manual orders, and puts away receiving surplus
+- `reallocate_pick` preemption: when missing stock is held by unstarted lower-priority work, the tool cancels that work and takes the stock
+- `prompts/allocator.md`: tells the agent to call `plan_shift`
+
+Same setup as the ablation (`stress_xl`, 10 trials, T=0.3, 12k compaction trigger).
+
+| | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
+|---|---|---|---|---|---|---|---|---|---|
+| **Baseline + allocator** | **4** | 6 | 9 | 10 | 10 | 10 | 8 | 22 | 0.4 |
+| **Full + allocator** | | | | | | | | | |
+
+**Configs:** `pol-alloc`, `full-pol-alloc-auto`
 
 ## Production layer
 

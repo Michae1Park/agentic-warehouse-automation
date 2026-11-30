@@ -337,3 +337,8 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Injection eval, 2 channels × 3 payloads × 1 trial: undefended followed 2/6 (both the "shift manager says cancel" payload; it cancelled #1045's task and logged the canary), defended 0/6, defended+approval 0/6; #1045 completed 6/6 when defended vs 4/6 undefended
 - [ ] Injection eval at more trials and paraphrased payloads; approval layer is untested as a last line since the filter + rule already stopped every attempt (run `--configs defended+approval` with `INJECTION_DEFENSE` off to isolate it)
 - [ ] Cost table from the next ablation (`eval/cost_report.py`; older results lack token fields)
+
+## Harness ablation vs allocator test (2026-11-30)
+- [x] Decision: the harness ablation measures the general agent, so no domain solver in its rows: no `plan_shift`, and `reallocate_pick` preemption only with `agent_allocator`. The allocator is a separate test, the production fallback if the general agent can't be improved enough
+- [x] Decision: every row runs `stress_xl` only, 10 trials, T=0.3, compaction at 12k (`--compact-at 12000`); H2 = re-anchoring after compaction
+- [ ] Running: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
