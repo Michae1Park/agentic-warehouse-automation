@@ -310,6 +310,10 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Fix: `reallocate_pick` preempts unstarted lower-priority orders / receiving put-aways holding the missing stock (only when that fully covers the gap), lists them in `preempted_lower_priority`
 - [x] Results logged in `docs/EVALUATION.md` (Policies + allocator, with system fixes): 10/10 on `stress`
 - [ ] Next: same config on `stress_xl`, then repeat `stress` to confirm it holds across sampling
+- [x] Tests: `backend/tests/` (task state, reservations, preemption, wait_for_task) against a real Postgres, mock robot, no LLM; invariant check after every test (reserved = outstanding picks, no in_progress order without an open task). 17 tests, ~2s; CI runs them before the smoke test. Local runs need a `warehouse_test` DB (conftest refuses other names outside CI)
+- [x] Finding (from the tests): stranded picks kept their navigate/inspect steps, so a rerouted task revisited the empty bin and paused again. Fixed. The running `stress_xl_preempt` eval predates this fix
+- [x] Check: on pre-fix code (770f500~1) the new tests give 12 failures + 7 invariant errors
+- [ ] Pre-existing lint error in CI: unused `opentelemetry.trace` import in `backend/app/agent/trace.py` (ruff F401)
 - [ ] Open: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
