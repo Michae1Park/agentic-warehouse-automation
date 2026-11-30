@@ -1,60 +1,58 @@
 # Long-Horizon Evaluation
 
+Can an LLM agent run a whole warehouse shift on its own, what makes it work, and is it worth deploying?
+
 Everything runs in simulation. Scripts are in `eval/`, raw results in `eval/results/`.
 
-**Question:** how well does the agent run a whole shift on its own, what makes it work, and is it worth deploying?
+## Summary
 
-The eval runs in three stages.
+| Stage | Question | Status |
+|---|---|---|
+| **1. Capability ablation** | What do general harness components contribute? | Done |
+| **2. Domain mechanisms** | Which deterministic mechanisms fix what stage 1 can't? | Preliminary |
+| **3. Business effectiveness** | Does the system deliver operational value? | Planned |
 
-| Stage | Question | Agent | Status |
-|---|---|---|---|
-| **1. Capability ablation** | What does each general harness component contribute, and where does the general agent still fail? | General agent + harness components | Done |
-| **2. Domain mechanisms** | Which deterministic mechanisms fix the failure modes found in stage 1? | Full harness + domain mechanisms, added one at a time | Planned |
-| **3. Business effectiveness** | Does the system deliver operational value? | Best config from stage 2 | Planned |
+**Key results** (`stress_xl`, a trial passes only if all six checks pass)
 
-## Where the line goes
+| Config | Pass | Priority | Put-away | Tool calls / trial | Time / trial |
+|---|---|---|---|---|---|
+| General agent, no harness | 1/10 | 3/10 | 4/10 | 101 | 5 min |
+| General agent, full harness | 1/10 | 2/10 | 5/10 | 171 | 14 min |
+| Full harness + thinking (≤ 256 tokens) | 1/5 | 3/5 | 1/5 | 185 | 25 min |
+| Full harness + domain solver (`plan_shift`) | **3/5** | **5/5** | 3/5 | **38** | **4 min** |
 
-**Rule:** use LLM reasoning to handle uncertainty, and deterministic mechanisms to enforce invariants.
+**What we learned**
+1. **The harness fixes follow-through, not judgment.** With a plan, the agent never forgets to flag an unfilled order (10/10, up from 7/10). But it still gives scarce stock to the wrong orders
+2. **Only the plan matters.** Of five harness components, the plan (H1) is the only one with a clear effect. Checks (H3) and forced replanning (H4) add cost with no measurable gain
+3. **More reasoning doesn't help.** Letting the model think before each step makes shifts 1.7× slower and changes nothing
+4. **Allocation belongs in code.** A deterministic solver fixes priority (5/5) and cuts cost by 4×. What remains is forgotten receiving stock (put-away)
 
-| Layer | Responsibility | Approach | In this system |
-|---|---|---|---|
-| 1. Intent | Understand the request, resolve ambiguity | LLM | Reading *"get DISPATCH-1 out before the truck leaves"*: which dock, which orders |
-| 2. Planning and orchestration | Decompose, order the work, choose tools, react to surprises | LLM + general mechanisms | Harness H1–H5; deciding what to do when a bin is empty |
-| 3. Business logic and execution | Enforce rules, execute, manage state | Deterministic code | Reservations, task state, tote records; stage-2 mechanisms such as priority allocation |
-| 4. Verification | Check results, detect inconsistencies | Deterministic checks + LLM | Subgoal checks (H3), final review; scoring checks |
+## Setup
 
-**Test for a stage-2 mechanism:** it belongs in code if the right answer follows from a business rule and current state, with no judgment needed. Priority allocation qualifies: given stock and priorities, there is one correct allocation. Deciding whether to wait for a restock or flag an order now does not.
+**The task:** one request per trial, *"Get all pending DISPATCH-1 orders out before the truck leaves."*
 
-## Shared setup
-
-- **Request** (one per trial): *"Get all pending DISPATCH-1 orders out before the truck leaves."*
-- **Robot:** mocked, so only the agent's decisions are tested
-- **Trials:** 10 randomized shifts (seed = trial)
-- **Command:** `eval/agent_eval.py --configs <config> --scenarios stress_xl --trials 10 --temperature 0.3 --compact-at 12000`
-
-| What the shift contains | `stress_xl` |
+| What the shift contains (`stress_xl`) | |
 |---|---|
-| Orders to dispatch | 20 |
+| Orders to dispatch (priority 1–3, 1–2 lines of 1–3 units) | 20 |
 | Orders for another dock (leave alone) | 3 |
 | Orders with a non-pickable item (flag, don't dispatch) | 3 |
 | Stock records pointing at an empty bin (the surprise) | 5 |
 | Shelf stock per item | 3–4 bins × 2–4 units |
 
-Orders are priority 1–3, with 1–2 lines of 1–3 units each.
-
-## Fixed for every run
+**Fixed for every run**
 
 | | |
 |---|---|
 | **Model** | Qwen3.8-27B (FP8, vLLM), thinking off, T=0.3 |
-| **Context** | 32k window, compacted at 12k (`--compact-at 12000`) |
-| **Prompt** | System prompt + end-state policies (`backend/app/agent/prompts/policies.md`), no recipes |
-| **Tools** | General warehouse tools; domain mechanisms only where a stage says so |
-| **Runtime** | Backend from local code, mock robot, `backend/tests/` passing |
+| **Context** | 32k window, compacted at 12k so compaction fires within a shift |
+| **Prompt** | System prompt + end-state policies, no step-by-step recipes |
+| **Robot** | Mocked, so only the agent's decisions are tested |
+| **Runtime** | Backend from local code, `backend/tests/` passing |
+| **Command** | `eval/agent_eval.py --configs <config> --scenarios stress_xl --trials <n> --temperature 0.3 --compact-at 12000` |
 
 ## Scoring
 
-A trial **passes only if all six checks pass**, judged from the final database and the true physical state.
+Judged from the final database and the true physical state. **A trial passes only if all six checks pass.**
 
 | # | Check | Passes when |
 |---|---|---|
@@ -65,38 +63,45 @@ A trial **passes only if all six checks pass**, judged from the final database a
 | 5 | **No paused task** | No task was left paused at the end |
 | 6 | **Put-away** | Leftover cross-dock stock was put back on a shelf |
 
+**How to read the tables**
+- Cells are trials passing out of the trials run (x/10 or x/5)
+- Tool calls and compactions are means per trial
+- At T=0.3 the same seed can flip between runs: with 10 trials, a gap of 1–2 is noise; with 5 trials, only a gap of about 3 means much
+
+## Where the line goes
+
+**Rule:** use LLM reasoning to handle uncertainty, and deterministic code to enforce invariants.
+
+| Layer | Approach | In this system |
+|---|---|---|
+| 1. Intent | LLM | Which dock and which orders the request means |
+| 2. Planning | LLM + general mechanisms | Harness H1–H5; what to do when a bin is empty |
+| 3. Business logic | Deterministic code | Reservations, task state; stage-2 mechanisms such as priority allocation |
+| 4. Verification | Deterministic checks + LLM | Subgoal checks, final review, scoring |
+
+**Test for a mechanism in code:** the right answer follows from a business rule and current state, with no judgment needed. Priority allocation qualifies: given stock and priorities, there is one correct answer. Deciding whether to wait for a restock does not.
+
 ## Stage 1: Capability ablation
 
-**Question:** with only general mechanisms, what does each harness component contribute, and which failures remain?
+**Question:** with only general mechanisms, what does each harness component contribute?
 
 ### Harness components
 
-Each is a flag in `backend/app/agent/harness.py`.
-
 | | Component | What it does |
 |---|---|---|
-| H1 | **Plan registry** | The agent writes a plan to the DB: one subgoal per order or chore, each with a checkable end state. The plan is shown every turn |
-| H2 | **Re-anchoring** | After a compaction, restores the original request, the plan, and a state snapshot from the DB (orders, open tasks, bins corrected by counts) |
-| H3 | **Checks + final review** | Closing a subgoal runs its DB check. When the agent tries to finish, it gets one turn to close anything still open |
-| H4 | **Replanning** | A failed check, a stock change, or 3 tool calls without progress forces a plan revision |
-| H5 | **Auto-close** | The harness closes subgoals whose check already passes, so the agent doesn't spend calls on it |
+| H1 | **Plan** | The agent writes a plan to the DB: one subgoal per order or chore, each with a checkable end state, shown every turn |
+| H2 | **Re-anchoring** | After a compaction, restores the request, the plan and a state snapshot from the DB |
+| H3 | **Checks + final review** | Closing a subgoal runs its check; before finishing, the agent must close anything still open |
+| H4 | **Replanning** | A failed check, a stock change, or 3 calls without progress forces a plan revision |
+| H5 | **Auto-close** | The harness closes subgoals whose check already passes |
 
-**Compaction vs re-anchoring**
-- **Compaction** (always on): when the context reaches the trigger, older history is replaced by an LLM-written summary
-- **Re-anchoring** (H2): adds the request and the DB-sourced state to that summary, so the agent does not depend on the summary being right
-- Every run compacts at 12k instead of the default 26k (80% of 32k), so compaction fires within a shift
+Compaction (summarizing old history) runs in every config. H2 is the extra step of restoring state on top of it.
 
 ### Results
 
-No domain mechanisms: no `plan_shift`, and `reallocate_pick` does not preempt.
+No domain mechanisms in any row: no `plan_shift`, and `reallocate_pick` does not preempt.
 
-Baseline and Full are 10 trials each; the Full − H# rows are 5 trials each, so their cells read x/5.
-- **Pass (all 6):** trials that passed all six checks at once. One failed check fails the trial
-- **Columns 1–6:** trials that passed that [scoring check](#scoring), numbered as in that table
-- **Tool calls / trial:** mean number of tool calls the agent made per trial
-- **Compactions / trial:** mean number of times the context was compacted per trial
-
-| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
+| | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
 |---|---|---|---|---|---|---|---|---|---|
 | **Baseline** | **1/10** | 3/10 | 7/10 | 7/10 | 9/10 | 10/10 | 4/10 | 101 | 1.6 |
 | **Full** | **1/10** | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 | 5/10 | 171 | 7.0 |
@@ -106,71 +111,65 @@ Baseline and Full are 10 trials each; the Full − H# rows are 5 trials each, so
 | **Full − H4** | **0/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 1/5 | 134 | 3.4 |
 | **Full − H5** | **0/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 2/5 | 193 | 7.4 |
 
-**Reading the numbers**
-- At T=0.3 the same seed can flip between runs. With 10 trials, differences of 1–2 are noise; with 5 trials (Full − H#), only a large gap (about 3 of 5) means much
-- A row with near-zero compactions says nothing about H2
+Configs: `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}`.
 
-### Findings
+### What each component does
 
-- **No general harness solves the shift.** Pass rate stays at 0–1 in every row: the remaining failures are not follow-through but allocation decisions
-- **The plan (H1) carries follow-through.** With it, unfilled orders are always flagged (10/10, vs 7/10 for the baseline); without it this drops to 2/5. H3 and H5 act on plan subgoals, so they do nothing without H1
-- **H3 (checks + final review) and H4 (replanning) show no measurable gain.** Removing either leaves every check unchanged within noise. H4 costs about 20% more tool calls (171 vs 134) and twice the compactions, largely by triggering a replan after every finished task
-- **H2 (re-anchoring) is the only component whose removal caused unsettled trials** (2 of 5 ran past the limit). Weak evidence at 5 trials
-- **H5 (auto-close) saves bookkeeping:** without it tool calls rise from 171 to 193, with no change in the checks
-- **Cost:** the full harness uses 70% more tool calls than the baseline (171 vs 101) and takes about 14 minutes per shift, 10 of them in the LLM
-
-### Failure modes left for stage 2
-
-| Failure mode | Seen in | Evidence |
+| Component | Effect when removed | Verdict |
 |---|---|---|
-| **Scarce stock goes to the wrong order** | Priority fails in 7–9 of 10 trials in every row | After an empty bin, lower-priority orders keep stock a higher-priority order needs; the agent rarely cancels them |
-| **Priority deadlock** | Full − H2, trial 1 | A paused P1 task needs stock held by unstarted lower-priority tasks; the agent retries `reallocate_pick` instead of cancelling them, and the paused task blocks the robot queue |
-| **Receiving surplus forgotten** | Put-away fails in half or more of trials in every row | The agent's plan never contains a put-away subgoal, so the final review never checks it |
+| **H1 Plan** | Unfilled flagged drops from 10/10 to 2/5 | **Essential.** Carries all follow-through; H3 and H5 only act on plan subgoals |
+| **H2 Re-anchoring** | 2 of 5 trials ran past the time limit | **Possibly useful.** Weak evidence at 5 trials |
+| **H3 Checks + review** | No measurable change | **No gain** |
+| **H4 Replanning** | No change, and 20% fewer tool calls (134 vs 171) | **Costs more than it helps.** It replans after every finished task |
+| **H5 Auto-close** | No change, and 13% more tool calls (193 vs 171) | **Saves bookkeeping** |
 
-All three follow from a business rule and current state, so they are candidates for deterministic mechanisms (see [Where the line goes](#where-the-line-goes)).
+### Failure modes no general component fixes
 
-**Configs** (`--configs`)
-- Baseline: `pol`
-- Full: `full-pol-auto`
-- Full − H#: `full-no-plan`, `full-no-anchor`, `full-no-check`, `full-no-replan`, `full-no-autoclose`
+| Failure mode | How often | What happens |
+|---|---|---|
+| **Scarce stock goes to the wrong order** | Priority fails in 7–9 of 10 trials, every row | After an empty bin, lower-priority orders keep stock a higher-priority order needs |
+| **Priority deadlock** | Seen in Full − H2 | A paused P1 task needs stock held by unstarted lower-priority work; the agent never cancels it, and the paused task blocks the robot |
+| **Receiving surplus forgotten** | Put-away fails in half or more of trials, every row | The plan never includes a put-away, so nothing reminds the agent |
 
-### Thinking budget
+All three follow from a business rule and current state, so they belong in code (stage 2).
 
-**Question:** does letting the model reason before each step fix what the harness doesn't, and how much slower is it?
+### Does thinking help?
 
-Run only if Full doesn't pass 10/10. Separate from the ablation: same setup and the Full harness, with the model's thinking mode on and capped per LLM call (`--thinking --thinking-budget <tokens>`). When the cap is reached, vLLM forces the end of the thinking block. Thinking tokens are not kept in the conversation history, so they don't affect compaction.
+Full harness with the model's thinking mode on, capped per LLM call. 5 trials per capped row.
 
-| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 6 Put-away | Wall time / trial | LLM time / trial | Output tokens / LLM call |
+| | **Pass** | 1 Priority | 2 Unfilled flagged | 6 Put-away | Time / trial | LLM time / trial | Output tokens / call |
 |---|---|---|---|---|---|---|---|
-| **Full, thinking off** | | | | | | | |
-| **Full, thinking ≤ 128 tokens** | | | | | | | |
-| **Full, thinking ≤ 256 tokens** | | | | | | | |
+| **Thinking off** | **1/10** | 2/10 | 10/10 | 5/10 | 14 min | 10 min | 91 |
+| **Thinking ≤ 128 tokens** | **1/5** | 3/5 | 5/5 | 1/5 | 23 min | 19 min | 202 |
+| **Thinking ≤ 256 tokens** | **1/5** | 3/5 | 5/5 | 1/5 | 25 min | 21 min | 277 |
 
-- **Wall time / trial:** mean time from the request to the shift settling
-- **LLM time / trial:** mean time spent waiting on the model
-- **Output tokens / LLM call:** thinking plus the reply; shows how much of the cap the model uses
+- **No gain:** every check stays within noise
+- **1.7× slower:** all of the extra time is in the LLM
+- **The model uses most of its budget:** about 110 extra tokens per call at a 128 cap, 185 at 256
+- Larger budgets weren't tested: at about 18 tokens/s and 160 calls per shift, 512 tokens would add up to 75 minutes per trial
 
-**Why these budgets:** decode runs at about 18 tokens/s and a Full trial makes about 160 LLM calls. A full 512-token budget would add up to about 75 minutes per trial and 1024 up to 150, against about 13 minutes today. Trials get a 90-minute settle limit.
-
-## Stage 2: Domain mechanisms (planned)
+## Stage 2: Domain mechanisms
 
 **Question:** which deterministic mechanisms close the failure modes left by stage 1?
 
-**Process**
-1. Classify stage-1 failures by check and by cause
-2. For each failure mode that follows from a business rule, build one deterministic mechanism with unit tests
-3. Add the mechanisms one at a time on top of the full harness, so the eval itself is the ablation
+**Plan:** one mechanism per failure mode, each with unit tests, added one at a time on top of the full harness so the eval doubles as an ablation.
 
-**Mechanisms:** one per failure mode in [Failure modes left for stage 2](#failure-modes-left-for-stage-2): priority allocation over current stock, preemption of unstarted lower-priority work, and automatic surplus put-away.
+| Failure mode | Mechanism |
+|---|---|
+| Scarce stock goes to the wrong order | Priority allocation over current stock |
+| Priority deadlock | Preemption of unstarted lower-priority work |
+| Receiving surplus forgotten | Automatic surplus put-away |
 
-`plan_shift` bundles several candidates in one tool (priority allocation, preemption, put-away, flagging). Stage 2 should split it so each mechanism gets its own row.
+**Preliminary result:** `plan_shift`, an existing tool that bundles all three plus flagging
 
-**Preliminary result:** `plan_shift` as a single bundle
-
-| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
+| | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
 |---|---|---|---|---|---|---|---|---|---|
 | **Baseline + plan_shift** | **4/10** | 6/10 | 9/10 | 10/10 | 10/10 | 10/10 | 8/10 | 22 | 0.4 |
-| **Full + plan_shift** | **1/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 3/5 | 50 | 2.2 |
+| **Full + plan_shift** | **3/5** | 5/5 | 5/5 | 5/5 | 5/5 | 5/5 | 3/5 | 38 | 2.2 |
+
+- **Priority is solved** (5/5, against 2/10 for the general agent)
+- **4× cheaper:** 38 tool calls and about 4 minutes per shift, against 171 and 14
+- **Put-away remains** (3/5): leftover stock can still sit in receiving at the end
 
 Configs: `pol-alloc`, `full-pol-alloc-auto`.
 
@@ -178,19 +177,17 @@ Configs: `pol-alloc`, `full-pol-alloc-auto`.
 
 **Question:** run as a whole shift, does the system deliver what an operations manager would pay for?
 
-Most of these can be computed from the stage-2 runs; some need a cost model or a human-operator comparison.
+| Metric | What it measures |
+|---|---|
+| **Shift completion rate** | Shift requests completed correctly end to end (all six checks) |
+| **Task completion rate** | Robot tasks that succeeded, vs failed, cancelled or left paused |
+| **Order fill rate, by priority** | Fillable orders shipped, P1 weighted most |
+| **Orders per hour** | Throughput in sim time |
+| **Wrong shipments** | Orders shipped with wrong or missing units |
+| **Inventory accuracy** | DB records matching the physical world after the shift |
+| **Exceptions raised vs needed** | Flags for real problems vs noise |
+| **Human escalations** | Decisions handed to a person |
+| **Cost per order** | LLM tokens and GPU time per shipped order |
+| **Recovery time** | Time from a surprise to a resolved plan |
 
-| Metric | What it measures | Source |
-|---|---|---|
-| **Shift completion rate** | Share of shift requests completed correctly end to end (all six checks pass) | Scorer |
-| **Task completion rate** | Share of robot tasks that finished successfully, vs failed, cancelled or left paused | Tasks table |
-| **Order fill rate, by priority** | Share of fillable orders shipped; P1 weighted most | Final DB state |
-| **Orders per hour** | Throughput in sim time | Task timestamps |
-| **Wrong shipments** | Orders shipped with wrong or missing units | Tote audit, order lines |
-| **Inventory accuracy** | DB records that match the physical world after the shift | `inventory-accuracy` endpoint |
-| **Exceptions raised vs needed** | Flags for real problems vs noise | Exceptions table vs scorer |
-| **Human escalations** | Decisions handed to a person | Approvals, manual-handling flags |
-| **Cost per order** | LLM tokens and GPU time per shipped order | Agent runs, `eval/cost_report.py` |
-| **Recovery time** | Time from a surprise to a resolved plan | Pause event → next dispatch |
-
-Baselines to compare against: the scripted planner (no LLM), and the same shift without recovery.
+Baselines: the scripted planner (no LLM), and the same shift without recovery.

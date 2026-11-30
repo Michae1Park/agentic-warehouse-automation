@@ -343,4 +343,7 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Decision: every row runs `stress_xl` only, 10 trials, T=0.3, compaction at 12k (`--compact-at 12000`); H2 = re-anchoring after compaction
 - [x] Done: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
 - [x] When stage 1 finishes: slim ablation table in the README (Pass, the checks that differ between rows, tool calls) + 1–2 findings, linking to `docs/LONG_HORIZON_EVALUATION.md`
-- [ ] Queued after the ablation (skipped if Full is 10/10): Full harness with thinking on, `--thinking-budget` 128 and 256 (512/1024 would add ~75/150 min per trial at 18 tok/s), 90-min settle limit, timed → `eval/results/xl_thinking/`. Needs the vLLM restart with `--reasoning-config` (in `docker-compose.yml`)
+- [x] Done: Full harness with thinking on, `--thinking-budget` 128 and 256 (512/1024 would add ~75/150 min per trial at 18 tok/s), 90-min settle limit, timed → `eval/results/xl_thinking/`. Needs the vLLM restart with `--reasoning-config` (in `docker-compose.yml`)
+- [x] Fix: tool dispatch compared whole Tool objects, so the allocator variant of `reallocate_pick` (extra description) was rejected as "unknown tool"; first Full + plan_shift run discarded (`eval/results/xl_allocator/full-pol-alloc-auto-bug`)
+- [x] Results: Full + plan_shift 3/5 (priority 5/5, put-away 3/5, 38 tool calls); thinking ≤128/≤256 no gain, 1.7× slower
+- [ ] Next: stage 2, one deterministic mechanism per stage-1 failure mode (priority allocation, preemption, surplus put-away)
