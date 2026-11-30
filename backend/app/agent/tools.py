@@ -256,7 +256,9 @@ TOOLS = [
     Tool("reallocate_pick",
          "For a task paused because an ordered SKU was not found at a bin (error 'item_not_found'; the bin is already "
          "counted to 0): reserve the missing units from other bins, optionally including the receiving tote, and insert "
-         "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap.",
+         "the new picks. Then call dispatch_task to resume. If the gap is held by unstarted lower-priority orders or "
+         "receiving put-aways, those tasks are cancelled to free it and listed in preempted_lower_priority; their orders "
+         "are pending again. Fails if no other stock covers the gap.",
          _params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
          reallocate_pick),
     Tool("release_task",
