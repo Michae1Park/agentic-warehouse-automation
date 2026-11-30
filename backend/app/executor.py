@@ -43,16 +43,19 @@ class TaskExecutor:
     async def run_forever(self) -> None:
         while True:
             try:
-                task = await self._claim_next_task()
-                if task:
-                    await self._run_task(task)
-                else:
+                if not await self.run_once():
                     await asyncio.sleep(POLL_S)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("executor loop error")
                 await asyncio.sleep(POLL_S)
+
+    async def run_once(self) -> bool:
+        task = await self._claim_next_task()
+        if task:
+            await self._run_task(task)
+        return task is not None
 
     async def _claim_next_task(self) -> dict | None:
         return await fetch_one(
