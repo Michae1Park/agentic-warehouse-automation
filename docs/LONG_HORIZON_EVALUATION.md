@@ -115,6 +115,20 @@ Each row is 10 trials.
 - Full: `full-pol-auto`
 - Full − H#: `full-no-plan`, `full-no-anchor`, `full-no-check`, `full-no-replan`, `full-no-autoclose`
 
+### Thinking budget
+
+**Question:** does letting the model reason before each step fix what the harness doesn't?
+
+Run only if Full doesn't pass 10/10. Separate from the ablation: same setup and the Full harness, with the model's thinking mode on and capped per LLM call (`--thinking --thinking-budget <tokens>`). When the cap is reached, vLLM forces the end of the thinking block. Thinking tokens are not kept in the conversation history, so they don't affect compaction.
+
+| | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
+|---|---|---|---|---|---|---|---|---|---|
+| **Full, thinking off** | | | | | | | | | |
+| **Full, thinking ≤ 512 tokens** | | | | | | | | | |
+| **Full, thinking ≤ 1024 tokens** | | | | | | | | | |
+
+Trials get a 45-minute settle limit instead of 15, since thinking slows each step.
+
 ## Stage 2: Domain mechanisms (planned)
 
 **Question:** which deterministic mechanisms close the failure modes left by stage 1?
