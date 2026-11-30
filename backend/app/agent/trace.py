@@ -16,7 +16,6 @@ def _otel_tracer():
     global _otel
     if _otel is None and settings.otel_endpoint:
         try:
-            from opentelemetry import trace
             from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
