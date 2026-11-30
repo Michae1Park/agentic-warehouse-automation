@@ -251,6 +251,7 @@ def main() -> None:
     parser.add_argument("--limit-s", type=float, default=900)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--thinking", action="store_true", help="enable the model's thinking mode")
+    parser.add_argument("--thinking-budget", type=int, help="cap thinking tokens per LLM call (needs --thinking)")
     parser.add_argument("--cases", help="directory of harvested eval cases (eval/harvest_cases.py) to replay")
     parser.add_argument("--out", default=str(Path(__file__).parent / "results" / "agent"))
     args = parser.parse_args()
@@ -280,6 +281,7 @@ def main() -> None:
                                                      "agent_preview": "preview" in FEATURES.get(variant, set()),
                                                      "agent_temperature": args.temperature,
                                                      "agent_approval_tiers": [], "llm_thinking": args.thinking,
+                                                     "llm_thinking_budget": args.thinking_budget,
                                                      "cancel_queued": True})
                 initial = snapshot(args.api) if scenario in STRESS else None
                 conversation = f"eval-{scenario}-{variant}-{trial}-{uuid.uuid4().hex[:6]}"
