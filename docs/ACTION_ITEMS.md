@@ -303,6 +303,10 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Finding: 103/130 priority-check misses were orders left pending while stock existed, not wrong priority choices. Cause: a task paused after starting left its order `in_progress`; cancel/release never reset it, so every later `plan_shift` failed ("only pending orders can be planned") and the agent flagged everything. Fix: cancelling an order's last open task returns the order to `pending`
 - [x] Compaction now always on at 80% of the window (not only with H2); agent errors end the conversation so the eval settles; eval waits out 409 on reset
 - [x] Deployed DB lacked `03_production.sql` (pgdata predates it); applied manually
+- [x] Fix: `wait_for_task` hid paused tasks ("call dispatch_task first", then blanked by the injection filter) and waited out the timeout on tasks queued behind a paused one (~30 min stall). It now returns `paused` / `blocked_by_paused_task`
+- [x] Result `stress_fixed` (full-pol-alloc-auto, stress, 10 seeds, T=0.3, local backend, mock): 4/10 (was 2/10); all settled; every failure includes the priority check
+- [ ] Finding: 5/6 failures are agent behaviour. A paused P1 task needs stock held by unstarted lower-priority work; the agent flags the P1 order (reallocate_pick → release → flag) instead of preempting, even when the REPLAN lists the conflict. It rarely re-runs plan_shift, so orders flagged early stay pending after stock frees up
+- [ ] Bug (seed 0): inventory `reserved` goes to -1, later tasks crash on `inventory_check`; also a replenishment expected SKU-2005 in STAGING-1 that the world didn't have (DB/world drift)
 - [ ] Open: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
