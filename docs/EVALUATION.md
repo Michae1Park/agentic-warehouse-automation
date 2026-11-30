@@ -78,7 +78,7 @@ Run on `stress_xl` only, 10 trials per row.
 
 | | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
 |---|---|---|---|---|---|---|---|---|---|
-| **Baseline** | | | | | | | | | |
+| **Baseline** | **4** | 6 | 9 | 10 | 10 | 10 | 8 | 22 | 0.4 |
 | **Full** | | | | | | | | | |
 | **Full − H1** | | | | | | | | | |
 | **Full − H2** | | | | | | | | | |
