@@ -21,7 +21,7 @@ async def paused_order_and_holder(executor, paused_priority: int, holder_priorit
 async def test_reallocation_preempts_unstarted_lower_priority_order(executor):
     paused, holder = await paused_order_and_holder(executor, paused_priority=1, holder_priority=2)
 
-    result = await warehouse.reallocate_pick(paused)
+    result = await warehouse.reallocate_pick(paused, preempt=True)
 
     assert [p["task_id"] for p in result["preempted_lower_priority"]] == [holder]
     assert (await task(holder))["status"] == "cancelled"
@@ -36,7 +36,7 @@ async def test_reallocation_never_preempts_higher_priority_order(executor):
     paused, holder = await paused_order_and_holder(executor, paused_priority=2, holder_priority=1)
 
     with pytest.raises(WarehouseError, match="no unreserved stock"):
-        await warehouse.reallocate_pick(paused)
+        await warehouse.reallocate_pick(paused, preempt=True)
 
     assert (await task(holder))["status"] == "queued"
 
@@ -45,7 +45,7 @@ async def test_reallocation_never_preempts_equal_priority_order(executor):
     paused, holder = await paused_order_and_holder(executor, paused_priority=1, holder_priority=1)
 
     with pytest.raises(WarehouseError, match="no unreserved stock"):
-        await warehouse.reallocate_pick(paused)
+        await warehouse.reallocate_pick(paused, preempt=True)
 
     assert (await task(holder))["status"] == "queued"
 
@@ -54,7 +54,16 @@ async def test_reallocation_skips_preemption_that_would_not_cover_the_gap(execut
     paused, holder = await paused_order_and_holder(executor, paused_priority=1, holder_priority=2, need=3)
 
     with pytest.raises(WarehouseError, match="no unreserved stock"):
-        await warehouse.reallocate_pick(paused)
+        await warehouse.reallocate_pick(paused, preempt=True)
 
     assert (await task(holder))["status"] == "queued"
     assert await order_status(2) == "pending"
+
+
+async def test_reallocation_does_not_preempt_unless_enabled(executor):
+    paused, holder = await paused_order_and_holder(executor, paused_priority=1, holder_priority=2)
+
+    with pytest.raises(WarehouseError, match="held by queued work"):
+        await warehouse.reallocate_pick(paused)
+
+    assert (await task(holder))["status"] == "queued"

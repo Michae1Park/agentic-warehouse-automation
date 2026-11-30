@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import asyncio
@@ -129,7 +129,7 @@ async def clear_blocker(ctx: ToolContext, task_id: int):
 
 
 async def reallocate_pick(ctx: ToolContext, task_id: int, include_receiving: bool = False):
-    return await warehouse.reallocate_pick(task_id, include_receiving)
+    return await warehouse.reallocate_pick(task_id, include_receiving, preempt=settings.agent_allocator)
 
 
 async def cancel_task(ctx: ToolContext, task_id: int):
@@ -256,9 +256,7 @@ TOOLS = [
     Tool("reallocate_pick",
          "For a task paused because an ordered SKU was not found at a bin (error 'item_not_found'; the bin is already "
          "counted to 0): reserve the missing units from other bins, optionally including the receiving tote, and insert "
-         "the new picks. Then call dispatch_task to resume. If the gap is held by unstarted lower-priority orders or "
-         "receiving put-aways, those tasks are cancelled to free it and listed in preempted_lower_priority; their orders "
-         "are pending again. Fails if no other stock covers the gap.",
+         "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap.",
          _params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
          reallocate_pick),
     Tool("release_task",
@@ -304,6 +302,13 @@ PLAN_TOOLS = harness.plan_tools(Tool, _params)
 TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL]}
 
 
+PREEMPT_NOTE = (" If the gap is held by unstarted lower-priority orders or receiving put-aways, those tasks are "
+                "cancelled to free it and listed in preempted_lower_priority; their orders are pending again.")
+
+
 def active_tools() -> list[Tool]:
     tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else []) + ([PREVIEW_TOOL] if settings.agent_preview else [])
+    if settings.agent_allocator:
+        tools = [replace(t, description=t.description + PREEMPT_NOTE) if t.name == "reallocate_pick" else t
+                 for t in tools]
     return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools

@@ -1,5 +1,6 @@
 from app import warehouse
-from app.agent.tools import ToolContext, wait_for_task
+from app.agent.tools import ToolContext, active_tools, wait_for_task
+from app.config import settings
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, set_stock
 
@@ -44,3 +45,16 @@ async def test_wait_reports_undispatched_task(clean_db):
 
     assert result["status"] == "planned"
     assert result["error"] is None
+
+
+def test_reallocate_pick_mentions_preemption_only_with_the_allocator(clean_db):
+    def description() -> str:
+        return next(t.description for t in active_tools() if t.name == "reallocate_pick")
+
+    settings.agent_allocator = False
+    assert "preempted_lower_priority" not in description()
+    settings.agent_allocator = True
+    try:
+        assert "preempted_lower_priority" in description()
+    finally:
+        settings.agent_allocator = False

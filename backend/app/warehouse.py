@@ -500,13 +500,13 @@ async def _preemptable(task_id: int, include_receiving: bool) -> tuple[str, int,
     return need["sku"], need["n"], chosen if short <= 0 else []
 
 
-async def reallocate_pick(task_id: int, include_receiving: bool = False) -> dict:
+async def reallocate_pick(task_id: int, include_receiving: bool = False, preempt: bool = False) -> dict:
     task = await fetch_one("SELECT status, error FROM tasks WHERE id = %s", task_id)
     if not task or task["status"] != "planned" or not (task["error"] or "").startswith("item_not_found"):
         raise WarehouseError(f"task {task_id} is not paused on missing stock")
     sources = await reallocate_missing_stock(task_id, include_receiving)
     preempted = []
-    if sources is None:
+    if sources is None and preempt:
         _, _, holders = await _preemptable(task_id, include_receiving)
         for holder in holders:
             await cancel_task(holder["id"])

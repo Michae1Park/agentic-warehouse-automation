@@ -56,6 +56,7 @@ async def clean_db(db):
     settings.recovery_enabled = True
     settings.route_optimization = True
     settings.agent_harness = set()
+    settings.agent_allocator = False
     await world.load(0, FaultConfig())
     yield
     assert await support.invariant_violations() == []
