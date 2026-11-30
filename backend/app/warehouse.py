@@ -336,12 +336,18 @@ async def _strand_picks(conn: AsyncConnection, inventory_id: int, task_id: int |
         UPDATE task_steps s SET status = 'skipped', args = s.args || '{"missing": true}'
         FROM tasks t WHERE t.id = s.task_id AND t.status IN ('planned', 'queued') AND t.id IS DISTINCT FROM %s
           AND s.action = 'pick' AND s.status = 'pending' AND (s.args->>'inventory_id')::int = %s
-        RETURNING s.task_id, s.args->>'sku' AS sku, s.args->>'location_id' AS location_id,
+        RETURNING s.task_id, s.seq, s.args->>'sku' AS sku, s.args->>'location_id' AS location_id,
                   (s.args->>'quantity')::int - COALESCE((s.args->>'picked')::int, 0) AS remaining
         """,
         (task_id, inventory_id),
     )
     rows = await cur.fetchall()
+    for row in rows:
+        await conn.execute(
+            """UPDATE task_steps SET status = 'skipped' WHERE task_id = %s AND status = 'pending'
+                 AND action IN ('navigate', 'inspect') AND seq IN (%s, %s) AND args->>'location_id' = %s""",
+            (row["task_id"], row["seq"] - 1, row["seq"] - 2, row["location_id"]),
+        )
     await conn.execute(
         "UPDATE inventory SET reserved = GREATEST(reserved - %s, 0), updated_at = now() WHERE id = %s",
         (sum(r["remaining"] for r in rows), inventory_id),
