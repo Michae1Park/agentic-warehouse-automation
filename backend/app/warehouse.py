@@ -262,6 +262,11 @@ async def cancel_task(task_id: int) -> dict:
         if not task:
             raise WarehouseError(f"task {task_id} cannot be cancelled (only planned or queued tasks)")
         await release_reservations(conn, task_id)
+        if task["order_id"]:
+            await conn.execute(
+                """UPDATE orders SET status = 'pending' WHERE id = %s AND status = 'in_progress' AND NOT EXISTS (
+                       SELECT 1 FROM tasks WHERE order_id = %s AND status IN ('planned', 'queued', 'running'))""",
+                (task["order_id"], task["order_id"]))
     return {"task_id": task_id, "status": "cancelled"}
 
 
