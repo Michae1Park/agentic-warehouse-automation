@@ -330,13 +330,54 @@ async def raise_exception(
     )
 
 
-async def _cycle_count_to_zero(conn: AsyncConnection, inventory_id: int, task_id: int) -> None:
+async def _strand_picks(conn: AsyncConnection, inventory_id: int, task_id: int | None) -> list[int]:
+    cur = await conn.execute(
+        """
+        UPDATE task_steps s SET status = 'skipped', args = s.args || '{"missing": true}'
+        FROM tasks t WHERE t.id = s.task_id AND t.status IN ('planned', 'queued') AND t.id IS DISTINCT FROM %s
+          AND s.action = 'pick' AND s.status = 'pending' AND (s.args->>'inventory_id')::int = %s
+        RETURNING s.task_id, s.args->>'sku' AS sku, s.args->>'location_id' AS location_id,
+                  (s.args->>'quantity')::int - COALESCE((s.args->>'picked')::int, 0) AS remaining
+        """,
+        (task_id, inventory_id),
+    )
+    rows = await cur.fetchall()
+    await conn.execute(
+        "UPDATE inventory SET reserved = GREATEST(reserved - %s, 0), updated_at = now() WHERE id = %s",
+        (sum(r["remaining"] for r in rows), inventory_id),
+    )
+    stranded = {r["task_id"]: r for r in rows}
+    for other, row in stranded.items():
+        await conn.execute(
+            "UPDATE tasks SET status = 'planned', error = %s WHERE id = %s",
+            (f"item_not_found: {row['sku']} no longer at {row['location_id']} (counted short)", other),
+        )
+    return list(stranded)
+
+
+async def reroute_stranded(task_ids: list[int]) -> list[int]:
+    paused = []
+    for task_id in task_ids:
+        while True:
+            try:
+                sources = await reallocate_missing_stock(task_id, include_receiving=True)
+            except WarehouseError:
+                await dispatch_task(task_id)
+                break
+            if sources is None:
+                paused.append(task_id)
+                break
+    return paused
+
+
+async def _cycle_count_to_zero(conn: AsyncConnection, inventory_id: int, task_id: int) -> list[int]:
     cur = await conn.execute(
         "SELECT sku, location_id, quantity FROM inventory WHERE id = %s FOR UPDATE", (inventory_id,)
     )
     row = await cur.fetchone()
     if row["quantity"] == 0:
-        return
+        return []
+    stranded = await _strand_picks(conn, inventory_id, task_id)
     await conn.execute(
         "UPDATE inventory SET quantity = 0, reserved = 0, updated_at = now() WHERE id = %s", (inventory_id,)
     )
@@ -345,9 +386,10 @@ async def _cycle_count_to_zero(conn: AsyncConnection, inventory_id: int, task_id
         "VALUES (%s, %s, %s, 'cycle_count', %s)",
         (row["sku"], row["location_id"], -row["quantity"], task_id),
     )
+    return stranded
 
 
-async def record_missing_stock(task_id: int, failed_step_id: int) -> dict:
+async def record_missing_stock(task_id: int, failed_step_id: int) -> tuple[dict, list[int]]:
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute("SELECT * FROM task_steps WHERE id = %s", (failed_step_id,))
         failed = await cur.fetchone()
@@ -361,10 +403,10 @@ async def record_missing_stock(task_id: int, failed_step_id: int) -> dict:
             (task_id, failed["seq"], failed["args"]["location_id"], failed["args"]["sku"]),
         )
         pick = await cur.fetchone()
-        await _cycle_count_to_zero(conn, pick["args"]["inventory_id"], task_id)
+        stranded = await _cycle_count_to_zero(conn, pick["args"]["inventory_id"], task_id)
         await conn.execute("UPDATE task_steps SET status = 'skipped' WHERE id = ANY(%s)", ([pick["id"], failed["id"]],))
         await conn.execute("UPDATE task_steps SET args = args || '{\"missing\": true}' WHERE id = %s", (pick["id"],))
-    return pick
+    return pick, await reroute_stranded(stranded)
 
 
 async def reallocate_missing_stock(task_id: int, include_receiving: bool = False) -> list[str] | None:
@@ -409,11 +451,56 @@ async def reallocate_missing_stock(task_id: int, include_receiving: bool = False
     return [a["location_id"] for a in allocations]
 
 
+async def _preemptable(task_id: int, include_receiving: bool) -> tuple[str, int, list[dict]]:
+    need = await fetch_one(
+        """SELECT s.args->>'sku' AS sku, (s.args->>'quantity')::int - COALESCE((s.args->>'picked')::int, 0) AS n,
+                  o.priority FROM task_steps s JOIN tasks t ON t.id = s.task_id LEFT JOIN orders o ON o.id = t.order_id
+           WHERE s.task_id = %s AND s.action = 'pick' AND s.status = 'skipped' AND s.args->>'missing' = 'true'
+             AND NOT s.args ? 'reallocated' ORDER BY s.seq LIMIT 1""", task_id)
+    if not need or need["priority"] is None:
+        return "", 0, []
+    kinds = ["storage", "staging"] if include_receiving else ["storage"]
+    available = await fetch_one(
+        """SELECT COALESCE(SUM(i.quantity - i.reserved), 0)::INT AS n FROM inventory i
+           JOIN locations l ON l.id = i.location_id WHERE i.sku = %s AND l.kind = ANY(%s)""", need["sku"], kinds)
+    holders = await fetch_all(
+        """
+        SELECT t.id, t.kind, t.order_id, o.priority, SUM((s.args->>'quantity')::int)::INT AS held
+        FROM tasks t JOIN task_steps s ON s.task_id = t.id JOIN locations l ON l.id = s.args->>'location_id'
+        LEFT JOIN orders o ON o.id = t.order_id
+        WHERE t.status IN ('planned', 'queued') AND t.id <> %s AND t.kind IN ('fulfillment', 'replenishment')
+          AND (t.kind = 'replenishment' OR o.priority > %s)
+          AND s.action = 'pick' AND s.status = 'pending' AND s.args->>'sku' = %s AND l.kind = ANY(%s)
+          AND NOT EXISTS (SELECT 1 FROM task_steps p WHERE p.task_id = t.id AND p.action = 'pick'
+                          AND COALESCE((p.args->>'picked')::int, 0) > 0)
+        GROUP BY t.id, t.kind, t.order_id, o.priority
+        ORDER BY t.kind = 'fulfillment', o.priority DESC NULLS FIRST, t.id DESC
+        """,
+        task_id, need["priority"], need["sku"], kinds)
+    short = need["n"] - available["n"]
+    chosen = []
+    for holder in holders:
+        if short <= 0:
+            break
+        chosen.append(holder)
+        short -= holder["held"]
+    return need["sku"], need["n"], chosen if short <= 0 else []
+
+
 async def reallocate_pick(task_id: int, include_receiving: bool = False) -> dict:
     task = await fetch_one("SELECT status, error FROM tasks WHERE id = %s", task_id)
     if not task or task["status"] != "planned" or not (task["error"] or "").startswith("item_not_found"):
         raise WarehouseError(f"task {task_id} is not paused on missing stock")
     sources = await reallocate_missing_stock(task_id, include_receiving)
+    preempted = []
+    if sources is None:
+        _, _, holders = await _preemptable(task_id, include_receiving)
+        for holder in holders:
+            await cancel_task(holder["id"])
+            preempted.append({"task_id": holder["id"], "kind": holder["kind"], "order_id": holder["order_id"],
+                              "priority": holder["priority"]})
+        if preempted:
+            sources = await reallocate_missing_stock(task_id, include_receiving)
     if sources is None:
         holders = await fetch_all(
             """
@@ -436,8 +523,11 @@ async def reallocate_pick(task_id: int, include_receiving: bool = False) -> dict
         "AND args->>'missing' = 'true' ORDER BY seq LIMIT 1)",
         task_id,
     )
-    return {"task_id": task_id, "rerouted_to": sources, "unreserved_in_receiving": int(left["n"]),
-            "next": "dispatch_task to resume"}
+    result = {"task_id": task_id, "rerouted_to": sources, "unreserved_in_receiving": int(left["n"]),
+              "next": "dispatch_task to resume"}
+    if preempted:
+        result["preempted_lower_priority"] = preempted
+    return result
 
 
 async def _create_task(
@@ -527,8 +617,8 @@ async def plan_relocation(
     return {"task_id": task_id, "kind": kind, **plan}
 
 
-async def record_count(task_id: int, location_id: str, counts: dict[str, int]) -> list[dict]:
-    adjustments = []
+async def record_count(task_id: int, location_id: str, counts: dict[str, int]) -> tuple[list[dict], list[int]]:
+    adjustments, stranded = [], []
     async with pool.connection() as conn, conn.transaction():
         cur = await conn.execute(
             "SELECT id, sku, quantity, reserved FROM inventory WHERE location_id = %s FOR UPDATE", (location_id,)
@@ -541,6 +631,8 @@ async def record_count(task_id: int, location_id: str, counts: dict[str, int]) -
             if counted == system:
                 continue
             if row:
+                if counted < row["reserved"]:
+                    stranded += await _strand_picks(conn, row["id"], task_id)
                 await conn.execute(
                     "UPDATE inventory SET quantity = %s, reserved = LEAST(reserved, %s), updated_at = now() WHERE id = %s",
                     (counted, counted, row["id"]),
@@ -555,7 +647,7 @@ async def record_count(task_id: int, location_id: str, counts: dict[str, int]) -
                 (sku, location_id, counted - system, task_id),
             )
             adjustments.append({"sku": sku, "location_id": location_id, "system": system, "counted": counted})
-    return adjustments
+    return adjustments, await reroute_stranded(stranded)
 
 
 async def record_found_stock(task_id: int, location_id: str, found: dict[str, int]) -> list[dict]:

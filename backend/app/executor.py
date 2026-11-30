@@ -121,6 +121,15 @@ class TaskExecutor:
             self._callbacks.add(callback)
             callback.add_done_callback(self._callback_done)
 
+    async def _notify(self, task_ids: list[int]) -> None:
+        if not self.on_task_finished:
+            return
+        for task_id in task_ids:
+            paused = await fetch_one("SELECT * FROM tasks WHERE id = %s", task_id)
+            callback = asyncio.create_task(self.on_task_finished(paused))
+            self._callbacks.add(callback)
+            callback.add_done_callback(self._callback_done)
+
     def _callback_done(self, callback: asyncio.Task) -> None:
         self._callbacks.discard(callback)
         if not callback.cancelled() and callback.exception():
@@ -157,7 +166,8 @@ class TaskExecutor:
         if not settings.recovery_enabled or failure.code != "item_not_found" or not task["order_id"]:
             await record_fault(task["id"], step["seq"], failure.code, str(failure), None)
             return False
-        missing = await warehouse.record_missing_stock(task["id"], step["id"])
+        missing, stranded = await warehouse.record_missing_stock(task["id"], step["id"])
+        await self._notify(stranded)
         sku, location_id = missing["args"]["sku"], missing["args"]["location_id"]
         if task.get("conversation_id"):
             await record_fault(task["id"], step["seq"], failure.code, str(failure),
@@ -334,7 +344,8 @@ class TaskExecutor:
                     "unexpected_item", f"cycle count at {location_id}: saw {sku}, which is not recorded there",
                     task_id=task["id"],
                 )
-        adjustments = await warehouse.record_count(task["id"], location_id, counts)
+        adjustments, stranded = await warehouse.record_count(task["id"], location_id, counts)
+        await self._notify(stranded)
         for adj in adjustments:
             await warehouse.raise_exception(
                 "inventory_discrepancy",
