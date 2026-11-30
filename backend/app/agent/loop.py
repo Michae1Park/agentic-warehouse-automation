@@ -111,10 +111,26 @@ BUDGET_REPLY = {
 }
 
 
+_active_runs: set[asyncio.Task] = set()
+
+
 async def run_agent(conversation_id: str, user_message: str, robot_id: str | None = None,
                     resumed_from: int | None = None) -> dict:
-    async with _locks[conversation_id]:
-        return await _run(conversation_id, user_message, robot_id or settings.robot_ids[0], resumed_from)
+    current = asyncio.current_task()
+    _active_runs.add(current)
+    try:
+        async with _locks[conversation_id]:
+            return await _run(conversation_id, user_message, robot_id or settings.robot_ids[0], resumed_from)
+    finally:
+        _active_runs.discard(current)
+
+
+async def cancel_runs() -> int:
+    runs = [task for task in _active_runs if task is not asyncio.current_task()]
+    for task in runs:
+        task.cancel()
+    await asyncio.gather(*runs, return_exceptions=True)
+    return len(runs)
 
 
 async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_from: int | None) -> dict:
@@ -302,6 +318,9 @@ async def recover() -> None:
     for job in asyncio.as_completed(jobs):
         try:
             await job
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
         except Exception:
             log.exception("recovery job failed")
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from ..agent.loop import cancel_runs
 from ..config import settings
 from ..db import fetch_all, fetch_one, pool
 from ..sim import scenarios
@@ -52,6 +53,7 @@ def _generate_orders(rng: random.Random, count: int, skus: list[str]) -> list[tu
 
 @router.post("/reset")
 async def reset(request: ResetRequest, http_request: Request):
+    await cancel_runs()
     if request.cancel_queued:
         await fetch_one("UPDATE tasks SET status = 'cancelled' WHERE status = 'queued' RETURNING id")
     busy = await fetch_one("SELECT id FROM tasks WHERE status IN ('queued', 'running') LIMIT 1")
