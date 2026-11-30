@@ -299,6 +299,10 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Removed `prompts/preview.md`: it listed the steps (a recipe) and inflated the preview row. Only "call it before acting and after stock changes" stays, in the tool description. `allocator.md` stays: the ceiling row is allowed to be told what to call
 - [x] Fix: a `release_task` return task tried to stow units no longer in the tote (`record_place` at dispatch empties the whole tote, including units a paused task picked) and the executor retried the crashing step forever, blocking reset (409). Returns now cover only units still in the tote (the rest reported as `already_placed_at_dispatch`); an unexpected step error now fails the task
 - [ ] Finding: `agent_t03_32k` stopped at 67/120. Tote fix held (no repeat). New cause: `pol` (no H2) overflowed 32k on `stress_xl` #6, the agent loop died with a task still running, next reset got 409. Score failures are agent behaviour: priority check (43/67 runs fail it), cross-dock put-away (34/67)
+- [x] Decision (2026-11-30): pause the full ablation; get one config (`full-pol-alloc-auto`) passing `stress` first, without bandaid prompts. Start with the priority check
+- [x] Finding: 103/130 priority-check misses were orders left pending while stock existed, not wrong priority choices. Cause: a task paused after starting left its order `in_progress`; cancel/release never reset it, so every later `plan_shift` failed ("only pending orders can be planned") and the agent flagged everything. Fix: cancelling an order's last open task returns the order to `pending`
+- [x] Compaction now always on at 80% of the window (not only with H2); agent errors end the conversation so the eval settles; eval waits out 409 on reset
+- [x] Deployed DB lacked `03_production.sql` (pgdata predates it); applied manually
 - [ ] Open: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
