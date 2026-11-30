@@ -6,6 +6,7 @@ Full results. Everything runs in simulation; scripts are in `eval/`, raw results
 
 - [Longer-horizon stress test](#longer-horizon-stress-test)
 - [Long-horizon harness ablation](#long-horizon-harness-ablation)
+- [Policies + allocator, with system fixes](#policies--allocator-with-system-fixes)
 - [Production layer](#production-layer)
 - [All tests](#all-tests)
 
@@ -103,6 +104,35 @@ Cells are trials out of 10, shown as `stress` · `stress_xl`. Checks 3 (manual) 
 - 3 of 180 trials did not settle within 900 s and count as failures
 - **Next:** a deterministic allocator tool for priority (`docs/ACTION_ITEMS.md`)
 - Traces: [`eval/results/agent_harness/traces/`](../eval/results/agent_harness/traces/)
+
+## Policies + allocator, with system fixes
+
+**Question:** with recipes replaced by end-state policies and a deterministic allocator tool (`plan_shift`), can one config pass the stress test?
+
+### Setup (2026-11-30)
+
+Config `full-pol-alloc-auto`: full harness (H1–H4 + auto-close), policies, allocator. `stress`, 10 seeds, **T=0.3**, 32k context with compaction always on at 80% (26k). Backend run from local code with the mock robot. No recipes; system prompt and policies unchanged between rows. Each row adds code fixes; the only model-visible text changes are the `reallocate_pick` description (one sentence on preemption) and the new `wait_for_task` result fields.
+
+| Row | What changed |
+|---|---|
+| Before fixes | As in the interrupted 2026-11-29 run (`agent_t03_32k`) |
+| + state fixes | Cancelling an order's last open task returns the order to `pending` (it stayed `in_progress`, so every later `plan_shift` failed); `wait_for_task` reports paused tasks and queue blocks instead of waiting out its timeout |
+| + reservation + preemption | A count that leaves a bin short reroutes other tasks' picks from it instead of zeroing their reservations (`reserved` went to −1 and later tasks crashed); `reallocate_pick` cancels unstarted lower-priority work holding the missing stock |
+
+### Results
+
+| Row | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls, mean (range) | Peak context, mean | Wall, mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Before fixes | **2 / 10** | 3 | 9 | 10 | 10 | 10 | 9 | 40 (11–133) | 14k | 229s |
+| + state fixes | **4 / 10** | 4 | 10 | 10 | 10 | 10 | 8 | 38 (11–162) | 13k | 172s |
+| + reservation + preemption | **10 / 10** | **10** | 10 | 10 | 10 | 10 | 10 | 19 (6–37) | 12k | 111s |
+
+**What this shows**
+- **Priority failures were mostly system bugs, not agent judgment.** 103 of 130 earlier priority misses were orders left pending while stock existed, caused by the stuck `in_progress` state
+- **The rest needed preemption in the tool.** Told about a conflict, the agent still flagged the higher-priority order instead of taking stock back; once `reallocate_pick` does it, all 10 traces use it
+- Tool calls halve (40 → 19) and no trial hits the settle limit
+- **Caveats:** one trial per seed at T=0.3 (earlier, single seeds flipped between runs); not yet run on `stress_xl` or at T=0.7, so not directly comparable to the tables above
+- Results: [`eval/results/stress_preempt/`](../eval/results/stress_preempt/) (earlier rows: `agent_t03_32k/`, `stress_fixed/`)
 
 ## Production layer
 
