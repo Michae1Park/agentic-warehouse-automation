@@ -105,13 +105,21 @@ async def get_task_status(ctx: ToolContext, task_id: int):
 async def wait_for_task(ctx: ToolContext, task_id: int, timeout_s: int = 300):
     deadline = time.monotonic() + min(timeout_s, 600)
     while time.monotonic() < deadline:
-        task = await fetch_one("SELECT id, kind, status, error FROM tasks WHERE id = %s", task_id)
+        task = await fetch_one("SELECT id, kind, status, error, robot_id FROM tasks WHERE id = %s", task_id)
         if not task:
             return {"error": f"task {task_id} not found"}
+        robot_id = task.pop("robot_id")
+        if task["status"] == "planned" and task["error"]:
+            return {**task, "status": "paused"}
         if task["status"] == "planned":
-            return {"error": f"task {task_id} has not been dispatched; call dispatch_task first"}
+            return {**task, "note": "not dispatched yet"}
         if task["status"] in ("succeeded", "failed", "cancelled"):
             return task
+        blocker = await fetch_one(
+            """SELECT id, error FROM tasks WHERE robot_id = %s AND status = 'planned'
+                 AND error LIKE 'item_not_found%%' AND id < %s ORDER BY id LIMIT 1""", robot_id, task_id)
+        if task["status"] == "queued" and blocker:
+            return {**task, "blocked_by_paused_task": blocker["id"], "paused_reason": blocker["error"]}
         await asyncio.sleep(0.5)
     return {"id": task_id, "status": "still_running", "note": "timed out waiting"}
 
