@@ -1,6 +1,7 @@
 import asyncio
 
 from app.agent import loop
+from app.config import settings
 
 
 async def test_cancel_runs_stops_in_flight_agent_runs(clean_db, monkeypatch):
@@ -17,3 +18,13 @@ async def test_cancel_runs_stops_in_flight_agent_runs(clean_db, monkeypatch):
     assert await loop.cancel_runs() == 1
     assert run.cancelled()
     assert await loop.cancel_runs() == 0
+
+
+def test_thinking_budget_is_sent_only_with_thinking_on(monkeypatch):
+    monkeypatch.setattr(settings, "llm_thinking_budget", 512)
+    monkeypatch.setattr(settings, "llm_thinking", False)
+    assert loop._thinking_options() == {"chat_template_kwargs": {"enable_thinking": False}}
+
+    monkeypatch.setattr(settings, "llm_thinking", True)
+    assert loop._thinking_options() == {"chat_template_kwargs": {"enable_thinking": True},
+                                        "thinking_token_budget": 512}

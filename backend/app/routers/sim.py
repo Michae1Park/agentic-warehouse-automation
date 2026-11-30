@@ -39,6 +39,7 @@ class ResetRequest(BaseModel):
     agent_allowed_tiers: list[str] | None = None
     injection_defense: bool | None = None
     llm_thinking: bool | None = None
+    llm_thinking_budget: int | None = None
     agent_token_budget: int | None = None
     agent_time_budget_s: float | None = None
 
@@ -89,6 +90,7 @@ async def reset(request: ResetRequest, http_request: Request):
     settings.agent_temperature = request.agent_temperature
     settings.agent_harness = set(request.agent_harness)
     settings.compaction_tokens = request.compaction_tokens
+    settings.llm_thinking_budget = request.llm_thinking_budget
     settings.sim_time_scale = request.time_scale
     settings.sim_scenario, settings.sim_seed = request.scenario, request.seed
     for name in ("agent_approval_tiers", "agent_allowed_tiers"):

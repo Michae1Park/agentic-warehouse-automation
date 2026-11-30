@@ -114,6 +114,13 @@ BUDGET_REPLY = {
 _active_runs: set[asyncio.Task] = set()
 
 
+def _thinking_options() -> dict:
+    options = {"chat_template_kwargs": {"enable_thinking": settings.llm_thinking}}
+    if settings.llm_thinking and settings.llm_thinking_budget:
+        options["thinking_token_budget"] = settings.llm_thinking_budget
+    return options
+
+
 async def run_agent(conversation_id: str, user_message: str, robot_id: str | None = None,
                     resumed_from: int | None = None) -> dict:
     current = asyncio.current_task()
@@ -207,7 +214,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
                 messages=request,
                 tools=[tool.schema() for tool in active_tools()],
                 temperature=settings.agent_temperature,
-                extra_body={"chat_template_kwargs": {"enable_thinking": settings.llm_thinking}},
+                extra_body=_thinking_options(),
             )
             stats["llm_ms"] += int((time.perf_counter() - started) * 1000)
             stats["llm_calls"] += 1

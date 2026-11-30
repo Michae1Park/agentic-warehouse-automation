@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     llm_base_url: str = "http://localhost:8001/v1"
     llm_model: str = "qwen3.8-27b"
     llm_thinking: bool = False
+    llm_thinking_budget: int | None = None
     agent_max_iterations: int = 40
     agent_recipes: bool = True
     agent_policies: bool = False
