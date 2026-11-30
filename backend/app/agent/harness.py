@@ -509,7 +509,7 @@ async def original_request(conversation_id: str) -> str:
 
 def needs_compaction(last_prompt_tokens: int, added_chars: int) -> bool:
     estimate = last_prompt_tokens + added_chars // 3
-    return on(ANCHOR) and estimate >= settings.compaction_threshold * settings.llm_context_tokens
+    return estimate >= settings.compaction_threshold * settings.llm_context_tokens
 
 
 async def compact(client, conversation_id: str, messages: list[dict], ids: list[int | None],
@@ -544,7 +544,7 @@ async def compact(client, conversation_id: str, messages: list[dict], ids: list[
 async def history(conversation_id: str) -> tuple[list[dict], list[int | None]]:
     compaction = await fetch_one(
         "SELECT upto_message_id, content FROM agent_compactions WHERE conversation_id = %s ORDER BY id DESC LIMIT 1",
-        conversation_id) if on(ANCHOR) else None
+        conversation_id)
     after = compaction["upto_message_id"] if compaction else 0
     rows = await fetch_all(
         "SELECT id, message FROM agent_messages WHERE conversation_id = %s AND id > %s ORDER BY id",
