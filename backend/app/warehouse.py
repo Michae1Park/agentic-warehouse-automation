@@ -300,13 +300,20 @@ async def record_pick(task_id: int, step_id: int, robot_id: str, inventory_id: i
         )
 
 
-async def record_place(robot_id: str) -> list[str]:
-    row = await fetch_one(
-        "UPDATE robots r SET tote = '[]', updated_at = now() FROM robots old "
-        "WHERE r.id = old.id AND r.id = %s RETURNING old.tote",
-        robot_id,
-    )
-    return row["tote"]
+async def record_place(robot_id: str, task_id: int) -> list[str]:
+    async with pool.connection() as conn, conn.transaction():
+        cur = await conn.execute("SELECT tote FROM robots WHERE id = %s FOR UPDATE", (robot_id,))
+        tote = list((await cur.fetchone())["tote"])
+        cur = await conn.execute(
+            """SELECT args->>'sku' AS sku, SUM(COALESCE((args->>'picked')::int, 0))::INT AS n FROM task_steps
+               WHERE task_id = %s AND action = 'pick' GROUP BY 1""", (task_id,))
+        placed = []
+        for row in await cur.fetchall():
+            for _ in range(min(row["n"], tote.count(row["sku"]))):
+                tote.remove(row["sku"])
+                placed.append(row["sku"])
+        await conn.execute("UPDATE robots SET tote = %s, updated_at = now() WHERE id = %s", (Jsonb(tote), robot_id))
+    return placed
 
 
 async def verify_order(order_id: int) -> list[dict]:
@@ -678,16 +685,12 @@ async def record_found_stock(task_id: int, location_id: str, found: dict[str, in
 
 async def record_stow(task_id: int, robot_id: str, sku: str, location_id: str) -> None:
     async with pool.connection() as conn, conn.transaction():
-        await conn.execute(
-            """
-            UPDATE robots SET tote = tote - (
-                SELECT (ordinality - 1)::int FROM jsonb_array_elements_text(tote) WITH ORDINALITY
-                WHERE value = %s LIMIT 1
-            ), updated_at = now()
-            WHERE id = %s
-            """,
-            (sku, robot_id),
-        )
+        cur = await conn.execute("SELECT tote FROM robots WHERE id = %s FOR UPDATE", (robot_id,))
+        tote = list((await cur.fetchone())["tote"])
+        if sku not in tote:
+            raise WarehouseError(f"cannot stow {sku}: it is not in the tote of {robot_id}")
+        tote.remove(sku)
+        await conn.execute("UPDATE robots SET tote = %s, updated_at = now() WHERE id = %s", (Jsonb(tote), robot_id))
         await conn.execute(
             """
             INSERT INTO inventory (sku, location_id, quantity) VALUES (%s, %s, 1)

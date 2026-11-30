@@ -306,7 +306,7 @@ class TaskExecutor:
             await self.robot.place(location_id)
         except RobotError as err:
             raise StepFailed(err.code, str(err)) from err
-        placed = await warehouse.record_place(self.robot.robot_id)
+        placed = await warehouse.record_place(self.robot.robot_id, task["id"])
         audit = await self._audit_tote(task, location_id, placed)
         try:
             await self.robot.release(location_id)

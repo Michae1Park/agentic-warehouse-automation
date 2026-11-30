@@ -1,4 +1,5 @@
 from app import shift, warehouse
+from app.db import fetch_one
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock, task
 
@@ -67,3 +68,23 @@ async def test_released_order_can_be_planned_again(executor):
 
     assert [d["order_id"] for d in report["dispatched"]] == [1]
     assert await order_status(1) == "completed"
+
+
+async def test_dispatch_places_only_its_own_units_before_a_return(executor):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await set_stock("SKU-1002", {"C-04-2": 1})
+    hide("C-04-2", "SKU-1002")
+    await add_order(1, 1, {"SKU-1001": 1, "SKU-1002": 1})
+    await add_order(2, 2, {"SKU-1001": 1})
+    paused = await dispatch(1)
+    other = await dispatch(2)
+    await drain(executor)
+    assert (await task(paused))["status"] == "planned"
+
+    report = await shift.release_task(paused, ROBOT, CONVERSATION)
+    await drain(executor)
+
+    assert report["returned"] == {"SKU-1001": 1}
+    assert (await task(other))["status"] == "succeeded"
+    assert (await task(report["return_task"]))["status"] == "succeeded"
+    assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
