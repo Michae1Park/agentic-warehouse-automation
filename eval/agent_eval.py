@@ -1,6 +1,7 @@
 import argparse
 import json
 import time
+import urllib.error
 import urllib.request
 import uuid
 from pathlib import Path
@@ -55,6 +56,18 @@ def settle(api: str, conversation: str, limit_s: float) -> bool:
             return True
         time.sleep(5)
     return False
+
+
+def reset_when_idle(api: str, body: dict, limit_s: float = 600) -> dict:
+    deadline = time.time() + limit_s
+    while True:
+        try:
+            return request(api, "/api/sim/reset", body)
+        except urllib.error.HTTPError as error:
+            if error.code != 409 or time.time() > deadline:
+                raise
+            print(f"  reset blocked ({error.read().decode()[:120]}), waiting", flush=True)
+            time.sleep(10)
 
 
 def snapshot(api: str) -> dict:
@@ -250,7 +263,7 @@ def main() -> None:
             for trial in range(args.trials):
                 if (scenario, variant, trial) in finished:
                     continue
-                reset = request(args.api, "/api/sim/reset", {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
+                reset = reset_when_idle(args.api, {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
                                                      "agent_recipes": variant == "recipes",
                                                      "agent_harness": CONFIGS.get(variant, []),
                                                      "agent_policies": "policies" in FEATURES.get(variant, set()),

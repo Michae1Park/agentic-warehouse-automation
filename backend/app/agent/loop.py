@@ -135,6 +135,7 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
             log.exception("agent run %s failed", run["id"])
             reply, stop_reason = f"The agent stopped on an internal error: {error}", "error"
             root.status = "error"
+            await _append(conversation_id, {"role": "assistant", "content": reply}, run["id"])
         root.attributes.update(stop_reason=stop_reason, **stats)
     await fetch_one(
         """
