@@ -58,3 +58,16 @@ def test_reallocate_pick_mentions_preemption_only_with_the_allocator(clean_db):
         assert "preempted_lower_priority" in description()
     finally:
         settings.agent_allocator = False
+
+
+async def test_allocator_variant_of_reallocate_pick_is_callable(executor):
+    from app.agent.loop import _call_tool
+
+    paused, _ = await paused_and_queued(executor)
+    settings.agent_allocator = True
+    try:
+        result = await _call_tool(CONTEXT, "reallocate_pick", f'{{"task_id": {paused}}}')
+    finally:
+        settings.agent_allocator = False
+
+    assert "unknown tool" not in str(result)

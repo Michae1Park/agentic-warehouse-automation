@@ -12,7 +12,7 @@ from ..config import settings
 from ..db import fetch_all, fetch_one
 from ..warehouse import WarehouseError
 from . import guard, harness
-from .tools import TOOLS_BY_NAME, ToolContext, active_tools
+from .tools import ToolContext, active_tools
 from .trace import Tracer
 
 log = logging.getLogger(__name__)
@@ -57,8 +57,8 @@ async def _append(conversation_id: str, message: dict, run_id: int | None = None
 
 
 async def _call_tool(ctx: ToolContext, name: str, raw_args: str) -> dict:
-    tool = TOOLS_BY_NAME.get(name)
-    if not tool or tool not in active_tools():
+    tool = next((t for t in active_tools() if t.name == name), None)
+    if not tool:
         return {"error": f"unknown tool {name}"}
     try:
         args = json.loads(raw_args or "{}")
