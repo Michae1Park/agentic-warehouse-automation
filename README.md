@@ -87,15 +87,10 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 ## Evaluation
 
-Simulation only. Full results, test parameters and traces: **[docs/EVALUATION.md](docs/EVALUATION.md)**
+Simulation only. A whole shift per trial: *"Get all pending DISPATCH-1 orders out before the truck leaves"*, with 20 orders, 5 hidden empty bins, manual-only and other-dock orders. Scored against the true physical state.
 
-| Test | Result | Baseline | Speed | Setup |
-|---|---|---|---|---|
-| **Robustness under faults** | • **100%** orders filled<br>• **87%** inventory accuracy | Without recovery: 50% filled, 81% accuracy | 84s / order | • 24 single-order requests, mock robot<br>• 15–20% fault rates |
-| **Shelf-bin perception** | • **100%** presence<br>• **92–96%** exact count<br>• **36 / 36** bad records caught | — | 1.5s / bin | 72 bins |
-| **Language grounding** | **94%** correct item | — | 1.2s / query | 306 queries |
-| **Tote audit** | • **6 / 6** exact<br>• **2 / 2** mis-packs caught | — | 1.4s / tote | 8 totes |
-| **Multi-step planning (dev set)** | • **16 / 20** multi-step scenarios solved end to end<br>• End-of-shift: **4 / 5** at ~25 tool calls (up to 28), with a mid-run re-plan | • Without recipes: 9 / 20<br>• End-of-shift: 0 / 5 | — | • 4 scenarios × 5 trials<br>• Temperature 0.7 |
+- **[Long-horizon evaluation](docs/LONG_HORIZON_EVALUATION.md):** capability ablation of the harness components (running), then domain mechanisms and business effectiveness
+- **[Reliability evaluation](docs/RELIABILITY_EVAL.md):** prompt injection and crash recovery (to be rerun)
 
 <details>
 <summary><b>Limitations</b></summary>

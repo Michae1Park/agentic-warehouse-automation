@@ -308,7 +308,7 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Bug (seed 0): inventory `reserved` goes to -1, later tasks crash on `inventory_check`; also a replenishment expected SKU-2005 in STAGING-1 that the world didn't have (DB/world drift)
 - [x] Fix: a count that strands other tasks' reservations now reroutes those picks (or pauses the task and notifies the agent) instead of zeroing `reserved`
 - [x] Fix: `reallocate_pick` preempts unstarted lower-priority orders / receiving put-aways holding the missing stock (only when that fully covers the gap), lists them in `preempted_lower_priority`
-- [x] Results logged in `docs/EVALUATION.md` (Policies + allocator, with system fixes): 10/10 on `stress`
+- [x] Results logged in `docs/LONG_HORIZON_EVALUATION.md` (Policies + allocator, with system fixes): 10/10 on `stress`
 - [ ] Next: same config on `stress_xl`, then repeat `stress` to confirm it holds across sampling
 - [x] Tests: `backend/tests/` (task state, reservations, preemption, wait_for_task) against a real Postgres, mock robot, no LLM; invariant check after every test (reserved = outstanding picks, no in_progress order without an open task). 17 tests, ~2s; CI runs them before the smoke test. Local runs need a `warehouse_test` DB (conftest refuses other names outside CI)
 - [x] Finding (from the tests): stranded picks kept their navigate/inspect steps, so a rerouted task revisited the empty bin and paused again. Fixed. The running `stress_xl_preempt` eval predates this fix
@@ -342,3 +342,4 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Decision: the harness ablation measures the general agent, so no domain solver in its rows: no `plan_shift`, and `reallocate_pick` preemption only with `agent_allocator`. The allocator is a separate test, the production fallback if the general agent can't be improved enough
 - [x] Decision: every row runs `stress_xl` only, 10 trials, T=0.3, compaction at 12k (`--compact-at 12000`); H2 = re-anchoring after compaction
 - [ ] Running: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
+- [ ] When stage 1 finishes: slim ablation table in the README (Pass, the checks that differ between rows, tool calls) + 1–2 findings, linking to `docs/LONG_HORIZON_EVALUATION.md`
