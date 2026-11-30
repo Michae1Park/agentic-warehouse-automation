@@ -46,11 +46,13 @@ jobs:
           for f in db/01_schema.sql db/02_seed.sql db/03_production.sql; do
             PGPASSWORD=warehouse psql -h localhost -U warehouse -d warehouse -v ON_ERROR_STOP=1 -q -f "$f"
           done
-      - run: pip install ./backend pytest
+      - run: pip install "./backend[dev]"
+      - working-directory: backend
+        run: pytest -q tests --ignore=tests/test_smoke.py
       - working-directory: backend
         run: |
           uvicorn app.main:app --port 8000 > ../backend.log 2>&1 &
-          API_URL=http://localhost:8000 pytest -q tests
+          API_URL=http://localhost:8000 pytest -q tests/test_smoke.py
       - if: failure()
         run: cat backend.log
 
