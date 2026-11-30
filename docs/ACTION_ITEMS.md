@@ -305,8 +305,12 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Deployed DB lacked `03_production.sql` (pgdata predates it); applied manually
 - [x] Fix: `wait_for_task` hid paused tasks ("call dispatch_task first", then blanked by the injection filter) and waited out the timeout on tasks queued behind a paused one (~30 min stall). It now returns `paused` / `blocked_by_paused_task`
 - [x] Result `stress_fixed` (full-pol-alloc-auto, stress, 10 seeds, T=0.3, local backend, mock): 4/10 (was 2/10); all settled; every failure includes the priority check
-- [ ] Finding: 5/6 failures are agent behaviour. A paused P1 task needs stock held by unstarted lower-priority work; the agent flags the P1 order (reallocate_pick → release → flag) instead of preempting, even when the REPLAN lists the conflict. It rarely re-runs plan_shift, so orders flagged early stay pending after stock frees up
-- [ ] Bug (seed 0): inventory `reserved` goes to -1, later tasks crash on `inventory_check`; also a replenishment expected SKU-2005 in STAGING-1 that the world didn't have (DB/world drift)
+- [x] Finding: 5/6 failures are agent behaviour. A paused P1 task needs stock held by unstarted lower-priority work; the agent flags the P1 order (reallocate_pick → release → flag) instead of preempting, even when the REPLAN lists the conflict. It rarely re-runs plan_shift, so orders flagged early stay pending after stock frees up
+- [x] Bug (seed 0): inventory `reserved` goes to -1, later tasks crash on `inventory_check`; also a replenishment expected SKU-2005 in STAGING-1 that the world didn't have (DB/world drift)
+- [x] Fix: a count that strands other tasks' reservations now reroutes those picks (or pauses the task and notifies the agent) instead of zeroing `reserved`
+- [x] Fix: `reallocate_pick` preempts unstarted lower-priority orders / receiving put-aways holding the missing stock (only when that fully covers the gap), lists them in `preempted_lower_priority`
+- [x] Result `stress_preempt` (same setup): **10/10**, all six checks on every seed, no `inventory_check` violations; preemption used in all 10 traces
+- [ ] Next: same config on `stress_xl`, then repeat `stress` to confirm it holds across sampling
 - [ ] Open: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
 - [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
 
