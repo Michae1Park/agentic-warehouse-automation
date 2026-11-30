@@ -235,6 +235,7 @@ def main() -> None:
     parser.add_argument("--api", default="http://localhost:8010")
     parser.add_argument("--scenarios", nargs="+", default=[s for s in SCENARIOS if s not in STRESS])
     parser.add_argument("--trials", type=int, default=5)
+    parser.add_argument("--seeds", type=int, nargs="+", help="run these seeds instead of 0..trials-1")
     parser.add_argument("--variants", nargs="+", default=["recipes", "no_recipes"])
     parser.add_argument("--configs", nargs="+", choices=list(CONFIGS),
                         help="harness configs to run without recipes; replaces --variants")
@@ -260,7 +261,7 @@ def main() -> None:
     variants = args.configs or args.variants
     for scenario in args.scenarios:
         for variant in variants:
-            for trial in range(args.trials):
+            for trial in args.seeds or range(args.trials):
                 if (scenario, variant, trial) in finished:
                     continue
                 reset = reset_when_idle(args.api, {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
