@@ -29,13 +29,15 @@ CONFIGS = {
     "full-pol-preview": ["plan", "anchor", "check", "replan"],
 }
 FULL = CONFIGS["full-pol-alloc-auto"]
+CONFIGS["full-pol-auto"] = FULL
 for component in FULL:
     CONFIGS[f"full-no-{component}"] = [c for c in FULL if c != component]
 FEATURES = {
     "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
     "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
     "full-pol-preview": {"policies", "preview"},
-    **{f"full-no-{component}": {"policies", "allocator"} for component in FULL},
+    "full-pol-auto": {"policies"},
+    **{f"full-no-{component}": {"policies"} for component in FULL},
 }
 
 
