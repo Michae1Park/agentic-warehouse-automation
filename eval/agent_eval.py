@@ -28,10 +28,14 @@ CONFIGS = {
     "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
     "full-pol-preview": ["plan", "anchor", "check", "replan"],
 }
+FULL = CONFIGS["full-pol-alloc-auto"]
+for component in FULL:
+    CONFIGS[f"full-no-{component}"] = [c for c in FULL if c != component]
 FEATURES = {
     "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
     "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
     "full-pol-preview": {"policies", "preview"},
+    **{f"full-no-{component}": {"policies", "allocator"} for component in FULL},
 }
 
 
@@ -236,6 +240,7 @@ def main() -> None:
     parser.add_argument("--scenarios", nargs="+", default=[s for s in SCENARIOS if s not in STRESS])
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--seeds", type=int, nargs="+", help="run these seeds instead of 0..trials-1")
+    parser.add_argument("--compact-at", type=int, help="compact the agent context at this many tokens")
     parser.add_argument("--variants", nargs="+", default=["recipes", "no_recipes"])
     parser.add_argument("--configs", nargs="+", choices=list(CONFIGS),
                         help="harness configs to run without recipes; replaces --variants")
@@ -267,6 +272,7 @@ def main() -> None:
                 reset = reset_when_idle(args.api, {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
                                                      "agent_recipes": variant == "recipes",
                                                      "agent_harness": CONFIGS.get(variant, []),
+                                                     "compaction_tokens": args.compact_at,
                                                      "agent_policies": "policies" in FEATURES.get(variant, set()),
                                                      "agent_allocator": "allocator" in FEATURES.get(variant, set()),
                                                      "agent_preview": "preview" in FEATURES.get(variant, set()),
