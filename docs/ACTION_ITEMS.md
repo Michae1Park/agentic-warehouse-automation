@@ -341,6 +341,6 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 ## Harness ablation vs allocator test (2026-11-30)
 - [x] Decision: the harness ablation measures the general agent, so no domain solver in its rows: no `plan_shift`, and `reallocate_pick` preemption only with `agent_allocator`. The allocator is a separate test, the production fallback if the general agent can't be improved enough
 - [x] Decision: every row runs `stress_xl` only, 10 trials, T=0.3, compaction at 12k (`--compact-at 12000`); H2 = re-anchoring after compaction
-- [ ] Running: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
-- [ ] When stage 1 finishes: slim ablation table in the README (Pass, the checks that differ between rows, tool calls) + 1–2 findings, linking to `docs/LONG_HORIZON_EVALUATION.md`
-- [ ] Queued after the ablation (skipped if Full is 10/10): Full harness with thinking on, `--thinking-budget` 512 and 1024, 45-min settle limit → `eval/results/xl_thinking/`. Needs the vLLM restart with `--reasoning-config` (in `docker-compose.yml`)
+- [x] Done: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
+- [x] When stage 1 finishes: slim ablation table in the README (Pass, the checks that differ between rows, tool calls) + 1–2 findings, linking to `docs/LONG_HORIZON_EVALUATION.md`
+- [ ] Queued after the ablation (skipped if Full is 10/10): Full harness with thinking on, `--thinking-budget` 128 and 256 (512/1024 would add ~75/150 min per trial at 18 tok/s), 90-min settle limit, timed → `eval/results/xl_thinking/`. Needs the vLLM restart with `--reasoning-config` (in `docker-compose.yml`)

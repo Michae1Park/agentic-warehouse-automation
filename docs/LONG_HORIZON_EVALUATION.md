@@ -8,7 +8,7 @@ The eval runs in three stages.
 
 | Stage | Question | Agent | Status |
 |---|---|---|---|
-| **1. Capability ablation** | What does each general harness component contribute, and where does the general agent still fail? | General agent + harness components | Running |
+| **1. Capability ablation** | What does each general harness component contribute, and where does the general agent still fail? | General agent + harness components | Done |
 | **2. Domain mechanisms** | Which deterministic mechanisms fix the failure modes found in stage 1? | Full harness + domain mechanisms, added one at a time | Planned |
 | **3. Business effectiveness** | Does the system deliver operational value? | Best config from stage 2 | Planned |
 
@@ -90,7 +90,7 @@ Each is a flag in `backend/app/agent/harness.py`.
 
 No domain mechanisms: no `plan_shift`, and `reallocate_pick` does not preempt.
 
-Each row is 10 trials.
+Baseline and Full are 10 trials each; the Full − H# rows are 5 trials each, so their cells read x/5.
 - **Pass (all 6):** trials that passed all six checks at once. One failed check fails the trial
 - **Columns 1–6:** trials that passed that [scoring check](#scoring), numbered as in that table
 - **Tool calls / trial:** mean number of tool calls the agent made per trial
@@ -99,16 +99,35 @@ Each row is 10 trials.
 | | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
 |---|---|---|---|---|---|---|---|---|---|
 | **Baseline** | **1/10** | 3/10 | 7/10 | 7/10 | 9/10 | 10/10 | 4/10 | 101 | 1.6 |
-| **Full** | | | | | | | | | |
-| **Full − H1** | | | | | | | | | |
-| **Full − H2** | | | | | | | | | |
-| **Full − H3** | | | | | | | | | |
-| **Full − H4** | | | | | | | | | |
-| **Full − H5** | | | | | | | | | |
+| **Full** | **1/10** | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 | 5/10 | 171 | 7.0 |
+| **Full − H1** | **0/5** | 2/5 | 2/5 | 5/5 | 5/5 | 5/5 | 1/5 | 103 | 2.2 |
+| **Full − H2** | **1/5** | 1/5 | 4/5 | 5/5 | 4/5 | 4/5 | 3/5 | 176 | 5.4 |
+| **Full − H3** | **0/5** | 3/5 | 5/5 | 5/5 | 5/5 | 5/5 | 1/5 | 168 | 6.8 |
+| **Full − H4** | **0/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 1/5 | 134 | 3.4 |
+| **Full − H5** | **0/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 2/5 | 193 | 7.4 |
 
 **Reading the numbers**
-- At 10 trials and T=0.3, the same seed can flip between runs, so differences of 1–2 are noise; treat about 3 or more as meaningful
+- At T=0.3 the same seed can flip between runs. With 10 trials, differences of 1–2 are noise; with 5 trials (Full − H#), only a large gap (about 3 of 5) means much
 - A row with near-zero compactions says nothing about H2
+
+### Findings
+
+- **No general harness solves the shift.** Pass rate stays at 0–1 in every row: the remaining failures are not follow-through but allocation decisions
+- **The plan (H1) carries follow-through.** With it, unfilled orders are always flagged (10/10, vs 7/10 for the baseline); without it this drops to 2/5. H3 and H5 act on plan subgoals, so they do nothing without H1
+- **H3 (checks + final review) and H4 (replanning) show no measurable gain.** Removing either leaves every check unchanged within noise. H4 costs about 20% more tool calls (171 vs 134) and twice the compactions, largely by triggering a replan after every finished task
+- **H2 (re-anchoring) is the only component whose removal caused unsettled trials** (2 of 5 ran past the limit). Weak evidence at 5 trials
+- **H5 (auto-close) saves bookkeeping:** without it tool calls rise from 171 to 193, with no change in the checks
+- **Cost:** the full harness uses 70% more tool calls than the baseline (171 vs 101) and takes about 14 minutes per shift, 10 of them in the LLM
+
+### Failure modes left for stage 2
+
+| Failure mode | Seen in | Evidence |
+|---|---|---|
+| **Scarce stock goes to the wrong order** | Priority fails in 7–9 of 10 trials in every row | After an empty bin, lower-priority orders keep stock a higher-priority order needs; the agent rarely cancels them |
+| **Priority deadlock** | Full − H2, trial 1 | A paused P1 task needs stock held by unstarted lower-priority tasks; the agent retries `reallocate_pick` instead of cancelling them, and the paused task blocks the robot queue |
+| **Receiving surplus forgotten** | Put-away fails in half or more of trials in every row | The agent's plan never contains a put-away subgoal, so the final review never checks it |
+
+All three follow from a business rule and current state, so they are candidates for deterministic mechanisms (see [Where the line goes](#where-the-line-goes)).
 
 **Configs** (`--configs`)
 - Baseline: `pol`
@@ -142,7 +161,7 @@ Run only if Full doesn't pass 10/10. Separate from the ablation: same setup and 
 2. For each failure mode that follows from a business rule, build one deterministic mechanism with unit tests
 3. Add the mechanisms one at a time on top of the full harness, so the eval itself is the ablation
 
-**Mechanisms:** to be chosen from the stage-1 failure classification.
+**Mechanisms:** one per failure mode in [Failure modes left for stage 2](#failure-modes-left-for-stage-2): priority allocation over current stock, preemption of unstarted lower-priority work, and automatic surplus put-away.
 
 `plan_shift` bundles several candidates in one tool (priority allocation, preemption, put-away, flagging). Stage 2 should split it so each mechanism gets its own row.
 
@@ -151,7 +170,7 @@ Run only if Full doesn't pass 10/10. Separate from the ablation: same setup and 
 | | **Pass (all 6)** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls / trial | Compactions / trial |
 |---|---|---|---|---|---|---|---|---|---|
 | **Baseline + plan_shift** | **4/10** | 6/10 | 9/10 | 10/10 | 10/10 | 10/10 | 8/10 | 22 | 0.4 |
-| **Full + plan_shift** | | | | | | | | | |
+| **Full + plan_shift** | **1/5** | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 3/5 | 50 | 2.2 |
 
 Configs: `pol-alloc`, `full-pol-alloc-auto`.
 
