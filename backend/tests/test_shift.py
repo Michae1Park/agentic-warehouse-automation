@@ -1,0 +1,131 @@
+import asyncio
+
+from app import shift
+from app.db import fetch_all, fetch_one
+
+from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock, task
+
+
+async def plan(executor) -> dict:
+    running = asyncio.create_task(executor.run_forever())
+    try:
+        report = await asyncio.wait_for(shift.plan_shift("DISPATCH-1", ROBOT, CONVERSATION), timeout=30)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+    await drain(executor)
+    return report
+
+
+async def flags(order_id: int) -> list[str]:
+    return [r["type"] for r in await fetch_all("SELECT type FROM exceptions WHERE order_id = %s", order_id)]
+
+
+async def test_higher_priority_order_gets_scarce_stock(executor):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await add_order(1, 2, {"SKU-1001": 2})
+    await add_order(2, 1, {"SKU-1001": 2})
+
+    report = await plan(executor)
+
+    assert [d["order_id"] for d in report["dispatched"]] == [2]
+    assert await order_status(2) == "completed"
+    assert await order_status(1) == "pending"
+    assert "stock_shortage" in await flags(1)
+
+
+async def test_non_pickable_order_is_flagged_for_manual_handling(executor):
+    await set_stock("SKU-2001", {"A-01-2": 3})
+    await add_order(1, 1, {"SKU-2001": 1})
+
+    report = await plan(executor)
+
+    assert report["dispatched"] == []
+    assert await fetch_all("SELECT id FROM tasks WHERE order_id = 1") == []
+    assert "manual_handling" in await flags(1)
+
+
+async def test_other_dock_is_left_alone(executor):
+    await set_stock("SKU-1001", {"A-01-1": 4})
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(2, 1, {"SKU-1001": 1}, dock="DISPATCH-2")
+
+    await plan(executor)
+
+    assert await order_status(1) == "completed"
+    assert await order_status(2) == "pending"
+    assert await fetch_all("SELECT id FROM tasks WHERE order_id = 2") == []
+
+
+async def test_receiving_surplus_is_put_away_on_a_shelf(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await set_stock("SKU-1002", {"A-02-1": 1, "STAGING-1": 2})
+
+    report = await plan(executor)
+
+    assert [m["sku"] for m in report["put_away"]] == ["SKU-1002"]
+    receiving = await fetch_one("SELECT quantity FROM inventory WHERE location_id = 'STAGING-1' AND sku = 'SKU-1002'")
+    shelf = await fetch_one("SELECT quantity FROM inventory WHERE location_id = 'A-02-1' AND sku = 'SKU-1002'")
+    assert receiving["quantity"] == 0
+    assert shelf["quantity"] == 3
+
+
+async def test_order_cross_docks_from_receiving_before_put_away(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await set_stock("SKU-1002", {"STAGING-1": 3})
+    await add_order(1, 1, {"SKU-1002": 2})
+
+    report = await plan(executor)
+
+    assert report["dispatched"][0]["cross_dock"] is True
+    assert await order_status(1) == "completed"
+    assert [m["quantity"] for m in report["put_away"]] == [1]
+
+
+async def test_replan_resumes_paused_task_from_other_stock(executor):
+    await set_stock("SKU-1001", {"A-01-1": 3, "B-01-1": 1})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    paused = await dispatch(1)
+    await drain(executor)
+
+    report = await plan(executor)
+
+    assert [r["task_id"] for r in report["resumed"]] == [paused]
+    assert await order_status(1) == "completed"
+
+
+async def test_replan_gives_stock_to_paused_higher_priority_order(executor):
+    await set_stock("SKU-1001", {"A-01-1": 3, "B-01-1": 2})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 2})
+    await add_order(2, 2, {"SKU-1001": 2})
+    paused, lower = await dispatch(1), await dispatch(2)
+    await drain(executor)
+
+    report = await plan(executor)
+
+    assert lower in report["released_tasks"]
+    assert [r["task_id"] for r in report["resumed"]] == [paused]
+    assert await order_status(1) == "completed"
+    assert await order_status(2) == "pending"
+    assert "stock_shortage" in await flags(2)
+
+
+async def test_replan_returns_picked_units_of_an_unfillable_paused_order(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await set_stock("SKU-1002", {"C-04-2": 1})
+    hide("C-04-2", "SKU-1002")
+    await add_order(1, 1, {"SKU-1001": 1, "SKU-1002": 1})
+    paused = await dispatch(1)
+    await drain(executor)
+
+    report = await plan(executor)
+
+    assert [r["cancelled_task"] for r in report["returned_to_shelf"]] == [paused]
+    assert (await task(paused))["status"] == "cancelled"
+    assert await order_status(1) == "pending"
+    assert "stock_shortage" in await flags(1)
+    shelf = await fetch_one("SELECT quantity FROM inventory WHERE location_id = 'A-01-1' AND sku = 'SKU-1001'")
+    assert shelf["quantity"] == 1
+    assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
