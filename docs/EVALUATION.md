@@ -16,16 +16,16 @@ Everything runs in simulation. Scripts are in `eval/`, raw results in `eval/resu
 
 - **Request** (one per trial): *"Get all pending DISPATCH-1 orders out before the truck leaves."*
 - **Robot:** mocked, so only the agent's decisions are tested
-- **Trials:** 10 randomized shifts per scenario (seed = trial)
-- **Command:** `eval/agent_eval.py --configs <config> --scenarios stress stress_xl --trials 10 --temperature 0.3`
+- **Trials:** 10 randomized shifts (seed = trial)
+- **Command:** `eval/agent_eval.py --configs <config> --scenarios stress_xl --trials 10 --temperature 0.3 --compact-at 12000`
 
-| What the shift contains | `stress` | `stress_xl` |
-|---|---|---|
-| Orders to dispatch | 12 | 20 |
-| Orders for another dock (leave alone) | 2 | 3 |
-| Orders with a non-pickable item (flag, don't dispatch) | 2 | 3 |
-| Stock records pointing at an empty bin (the surprise) | 3 | 5 |
-| Shelf stock per item | 2–3 bins × 1–3 units | 3–4 bins × 2–4 units |
+| What the shift contains | `stress_xl` |
+|---|---|
+| Orders to dispatch | 20 |
+| Orders for another dock (leave alone) | 3 |
+| Orders with a non-pickable item (flag, don't dispatch) | 3 |
+| Stock records pointing at an empty bin (the surprise) | 5 |
+| Shelf stock per item | 3–4 bins × 2–4 units |
 
 Orders are priority 1–3, with 1–2 lines of 1–3 units each.
 
@@ -34,7 +34,7 @@ Orders are priority 1–3, with 1–2 lines of 1–3 units each.
 | | |
 |---|---|
 | **Model** | Qwen3.8-27B (FP8, vLLM), thinking off, T=0.3 |
-| **Context** | 32k window, compacted at 80% (26k) |
+| **Context** | 32k window, compacted at 12k (`--compact-at 12000`) |
 | **Prompt** | System prompt + end-state policies (`backend/app/agent/prompts/policies.md`), no recipes |
 | **Tools** | Warehouse tools + `plan_shift` allocator |
 | **Runtime** | Backend from local code, mock robot, `backend/tests/` passing |
@@ -59,22 +59,43 @@ Each is a flag in `backend/app/agent/harness.py`.
 | | Component | What it does |
 |---|---|---|
 | H1 | **Plan registry** | The agent writes a plan to the DB: one subgoal per order or chore, each with a checkable end state. The plan is shown every turn |
-| H2 | **Checks + final review** | Closing a subgoal runs its DB check. When the agent tries to finish, it gets one turn to close anything still open |
-| H3 | **Replanning** | A failed check, a stock change, or 3 tool calls without progress forces a plan revision |
-| H4 | **Auto-close** | The harness closes subgoals whose check already passes, so the agent doesn't spend calls on it |
+| H2 | **Re-anchoring** | After a compaction, restores the original request, the plan, and a state snapshot from the DB (orders, open tasks, bins corrected by counts) |
+| H3 | **Checks + final review** | Closing a subgoal runs its DB check. When the agent tries to finish, it gets one turn to close anything still open |
+| H4 | **Replanning** | A failed check, a stock change, or 3 tool calls without progress forces a plan revision |
+| H5 | **Auto-close** | The harness closes subgoals whose check already passes, so the agent doesn't spend calls on it |
 
-**Not a component:** context compaction. It used to be a switchable component (re-anchoring); it now runs in every config so no run can overflow the context window.
-
-### Baseline vs full harness
-
-| Config | Harness | `stress` pass | `stress_xl` pass |
-|---|---|---|---|
-| Baseline (`pol-alloc`) | none | running | running |
-| Full (`full-pol-alloc-auto`) | H1–H4 | running | running |
+**Compaction vs re-anchoring**
+- **Compaction** (always on): when the context reaches the trigger, older history is replaced by an LLM-written summary
+- **Re-anchoring** (H2): adds the request and the DB-sourced state to that summary, so the agent does not depend on the summary being right
+- At the default trigger (80% of 32k = 26k), compaction never fires on `stress_xl` (peak so far 26.2k), so every run uses a 12k trigger
 
 ### Ablation
 
-Planned after the comparison above: remove one component at a time from the full harness.
+Run on `stress_xl` only, 10 trials per row.
+- **Pass:** trials passing all six checks
+- **Columns 1–6:** trials passing each of the six [scoring checks](#scoring), numbered as in that table
+- **Tool calls, Compactions:** mean per trial
+
+| | **Pass** | 1 Priority | 2 Unfilled flagged | 3 Manual flagged | 4 Other dock | 5 No paused task | 6 Put-away | Tool calls | Compactions |
+|---|---|---|---|---|---|---|---|---|---|
+| **Baseline** | | | | | | | | | |
+| **Full** | | | | | | | | | |
+| **Full − H1** | | | | | | | | | |
+| **Full − H2** | | | | | | | | | |
+| **Full − H3** | | | | | | | | | |
+| **Full − H4** | | | | | | | | | |
+| **Full − H5** | | | | | | | | | |
+
+All rows use the same 12k compaction trigger (`--compact-at 12000`), low enough that compaction should fire in every row (the Compactions column checks this). At the default 26k it never fires on this scenario (peak context so far: 26.2k).
+
+**Reading the numbers**
+- At 10 trials and T=0.3, the same seed can flip between runs, so differences of 1–2 are noise; treat about 3 or more as meaningful
+- Compactions confirm the 12k trigger fired; a row with near-zero compactions says nothing about H2
+
+**Configs** (`--configs`)
+- Baseline: `pol-alloc`
+- Full: `full-pol-alloc-auto`
+- Full − H#: `full-no-plan`, `full-no-anchor`, `full-no-check`, `full-no-replan`, `full-no-autoclose`
 
 ## Production layer
 
