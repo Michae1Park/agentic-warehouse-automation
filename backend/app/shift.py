@@ -154,7 +154,7 @@ def decide(state: Snapshot, solvers: tuple[str, ...] = SOLVERS) -> Actions:
 
     def fits_after_higher(needs: dict[str, int]) -> bool:
         held = buffer(order.priority)
-        return all(supply.get(sku, 0) - held.get(sku, 0) >= n for sku, n in needs.items())
+        return not any(held.get(sku, 0) > 0 for sku in needs)
 
     for order in state.orders:
         if not order.pickable:
@@ -182,6 +182,7 @@ def decide(state: Snapshot, solvers: tuple[str, ...] = SOLVERS) -> Actions:
                 actions.short.append((order, _shortfall(order.holds, supply)))
         elif ALLOCATE in solvers and _fits(order.needs, supply) and not fits_after_higher(order.needs):
             _take(order.needs, supply)
+            commit(order, order.needs)
             actions.deferred.append(order)
         elif ALLOCATE in solvers and _fits(order.needs, supply):
             _take(order.needs, supply)
@@ -394,7 +395,7 @@ async def _withdraw_stale_shortages(dock: str) -> list[int]:
     return sorted({r["order_id"] for r in rows})
 
 
-async def close_shift(dock: str, robot_id: str, conversation_id: str | None, rounds: int = 5) -> dict:
+async def close_shift(dock: str, robot_id: str, conversation_id: str | None, rounds: int = 20) -> dict:
     closing = {"dock": dock, "rounds": 0, "dispatched": [], "resumed": [], "flagged": [], "put_away": []}
     for _ in range(rounds):
         await _wait()

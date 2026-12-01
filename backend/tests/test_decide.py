@@ -66,11 +66,11 @@ def test_lower_priority_order_waits_while_a_higher_priority_pick_of_scarce_stock
     assert actions.dispatch == [] and actions.short == []
 
 
-def test_lower_priority_order_proceeds_when_stock_covers_every_unconfirmed_higher_pick():
+def test_lower_priority_order_proceeds_on_a_sku_no_higher_order_is_still_picking():
     higher = Order(1, 1, True, {"A": 3}, started=10, unpicked={"A": 3})
-    lower = Order(2, 2, True, {"A": 1})
+    lower = Order(2, 2, True, {"B": 1})
 
-    actions = decide(state([higher, lower], {"A": 4}))
+    actions = decide(state([higher, lower], {"A": 4, "B": 1}))
 
     assert ids(actions.dispatch) == [2]
 
