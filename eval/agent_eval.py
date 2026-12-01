@@ -27,6 +27,7 @@ CONFIGS = {
     "full-pol-alloc": ["plan", "anchor", "check", "replan"],
     "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
     "h125-pol-close": ["plan", "anchor", "autoclose"],
+    "full-pol-close-auto": ["plan", "anchor", "check", "replan", "autoclose"],
     "full-pol-preview": ["plan", "anchor", "check", "replan"],
 }
 FULL = CONFIGS["full-pol-alloc-auto"]
@@ -37,10 +38,20 @@ FEATURES = {
     "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
     "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
     "h125-pol-close": {"policies", "allocator", "closeout"},
+    "full-pol-close-auto": {"policies", "allocator", "closeout"},
     "full-pol-preview": {"policies", "preview"},
     "full-pol-auto": {"policies"},
     **{f"full-no-{component}": {"policies"} for component in FULL},
 }
+SOLVERS = ["allocate", "preempt", "resolve", "flag", "put_away"]
+for base in ("h125-pol-close", "full-pol-close-auto"):
+    for solver in SOLVERS:
+        CONFIGS[f"{base}-no-{solver}"] = CONFIGS[base]
+        FEATURES[f"{base}-no-{solver}"] = FEATURES[base]
+
+
+def solvers_for(variant: str) -> list[str]:
+    return [s for s in SOLVERS if not variant.endswith(f"-no-{s}")]
 
 
 def request(api: str, path: str, body: dict | None = None, timeout: float = 900):
@@ -283,6 +294,7 @@ def main() -> None:
                                                      "agent_allocator": "allocator" in FEATURES.get(variant, set()),
                                                      "agent_preview": "preview" in FEATURES.get(variant, set()),
                                                      "agent_closeout": "closeout" in FEATURES.get(variant, set()),
+                                                     "shift_solvers": solvers_for(variant),
                                                      "agent_temperature": args.temperature,
                                                      "agent_approval_tiers": [], "llm_thinking": args.thinking,
                                                      "llm_thinking_budget": args.thinking_budget,
