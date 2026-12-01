@@ -1,92 +1,185 @@
 import asyncio
+from dataclasses import dataclass, field
 
 from . import warehouse
+from .config import settings
 from .db import fetch_all, fetch_one, pool
 from .warehouse import WarehouseError
 
 RECEIVING = "STAGING-1"
 OPEN_TASK = ("planned", "queued")
+ALLOCATE, PREEMPT, RESOLVE, FLAG, PUT_AWAY = "allocate", "preempt", "resolve", "flag", "put_away"
+SOLVERS = (ALLOCATE, PREEMPT, RESOLVE, FLAG, PUT_AWAY)
 
 
-async def _orders(dock: str) -> list[dict]:
-    rows = await fetch_all(
-        """SELECT o.id, o.priority, o.status, bool_and(p.robot_pickable) AS pickable
-           FROM orders o JOIN order_lines l ON l.order_id = o.id JOIN products p ON p.sku = l.sku
-           WHERE o.dispatch_location = %s AND o.status IN ('pending', 'in_progress')
-           GROUP BY o.id ORDER BY o.priority, o.id""",
-        dock,
-    )
-    for row in rows:
-        row["tasks"] = await fetch_all(
-            "SELECT id, status, error FROM tasks WHERE order_id = %s AND status IN ('planned', 'queued', 'running') "
-            "ORDER BY id", row["id"])
-    return rows
+@dataclass
+class Order:
+    id: int
+    priority: int
+    pickable: bool
+    needs: dict[str, int]
+    paused: int | None = None
+    started: int | None = None
+    unstarted: int | None = None
+    unstarted_status: str | None = None
+    holds: dict[str, int] = field(default_factory=dict)
 
 
-async def _has_picks(task_id: int) -> bool:
-    return bool(await fetch_one(
-        "SELECT 1 AS x FROM task_steps WHERE task_id = %s AND action = 'pick' AND status <> 'pending' "
-        "LIMIT 1", task_id))
+@dataclass
+class Snapshot:
+    dock: str
+    orders: list[Order]
+    supply: dict[str, int]
+    receiving: dict[str, int]
+    put_aways: dict[int, dict[str, int]]
+
+
+@dataclass
+class Actions:
+    cancel: list[int] = field(default_factory=list)
+    abandon: list[Order] = field(default_factory=list)
+    dispatch: list[Order] = field(default_factory=list)
+    queue: list[Order] = field(default_factory=list)
+    resume: list[Order] = field(default_factory=list)
+    keep: list[Order] = field(default_factory=list)
+    short: list[tuple[Order, dict[str, int]]] = field(default_factory=list)
+    manual: list[Order] = field(default_factory=list)
+    put_away: dict[str, int] = field(default_factory=dict)
 
 
 def _paused(task: dict) -> bool:
     return task["status"] == "planned" and (task["error"] or "").startswith("item_not_found")
 
 
-async def _releasable(orders: list[dict]) -> list[int]:
-    task_ids = [task["id"] for order in orders for task in order["tasks"]
-                if task["status"] in OPEN_TASK and not task["error"] and not await _has_picks(task["id"])]
-    for task in await fetch_all(
-            """SELECT DISTINCT t.id FROM tasks t JOIN task_steps s ON s.task_id = t.id
-               WHERE t.kind = 'replenishment' AND t.status IN ('planned', 'queued') AND s.action = 'pick'
-                 AND s.status = 'pending' AND s.args->>'location_id' = %s""", RECEIVING):
-        task_ids.append(task["id"])
-    return task_ids
-
-
-def _drop_tasks(orders: list[dict], task_ids: list[int]) -> None:
-    for order in orders:
-        order["tasks"] = [t for t in order["tasks"] if t["id"] not in task_ids]
-
-
-async def _release(orders: list[dict]) -> list[int]:
-    released = await _releasable(orders)
-    for task_id in released:
-        await warehouse.cancel_task(task_id)
-    _drop_tasks(orders, released)
-    return released
-
-
-async def _reserved_by(task_ids: list[int]) -> dict[str, int]:
+async def _remaining(task_ids: list[int], status: tuple[str, ...], missing_only: bool = False) -> dict[int, dict]:
     rows = await fetch_all(
-        """SELECT args->>'sku' AS sku,
+        """SELECT task_id, args->>'sku' AS sku,
                   SUM((args->>'quantity')::int - COALESCE((args->>'picked')::int, 0))::INT AS n
-           FROM task_steps WHERE task_id = ANY(%s) AND action = 'pick'
-             AND status IN ('pending', 'running', 'failed') GROUP BY 1""", task_ids)
-    return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
+           FROM task_steps WHERE task_id = ANY(%s) AND action = 'pick' AND status = ANY(%s)
+             AND (NOT %s OR (args->>'missing' = 'true' AND NOT args ? 'reallocated'))
+           GROUP BY 1, 2""", task_ids, list(status), missing_only)
+    held: dict[int, dict] = {}
+    for r in rows:
+        if r["n"] > 0:
+            held.setdefault(r["task_id"], {})[r["sku"]] = r["n"]
+    return held
 
 
-async def _supply() -> dict[str, int]:
+async def _started(task_ids: list[int]) -> set[int]:
+    rows = await fetch_all("SELECT DISTINCT task_id FROM task_steps WHERE task_id = ANY(%s) AND action = 'pick' "
+                           "AND status <> 'pending'", task_ids)
+    return {r["task_id"] for r in rows}
+
+
+async def read_state(dock: str) -> Snapshot:
     rows = await fetch_all(
-        """SELECT i.sku, SUM(i.quantity - i.reserved)::INT AS available FROM inventory i
-           JOIN locations l ON l.id = i.location_id WHERE l.kind IN ('storage', 'staging') GROUP BY i.sku""")
-    return {r["sku"]: r["available"] for r in rows}
+        """SELECT o.id, o.priority, bool_and(p.robot_pickable) AS pickable
+           FROM orders o JOIN order_lines l ON l.order_id = o.id JOIN products p ON p.sku = l.sku
+           WHERE o.dispatch_location = %s AND o.status IN ('pending', 'in_progress')
+           GROUP BY o.id ORDER BY o.priority, o.id""", dock)
+    ids = [r["id"] for r in rows]
+    tasks = await fetch_all("SELECT id, order_id, status, error FROM tasks WHERE order_id = ANY(%s) "
+                            "AND status IN ('planned', 'queued', 'running') ORDER BY id", ids)
+    lines = await fetch_all("SELECT order_id, sku, (quantity - picked_qty)::INT AS n FROM order_lines "
+                            "WHERE order_id = ANY(%s)", ids)
+    task_ids = [t["id"] for t in tasks]
+    started = await _started(task_ids)
+    reserved = await _remaining(task_ids, ("pending", "running", "failed"))
+    missing = await _remaining(task_ids, ("skipped",), missing_only=True)
+
+    orders = []
+    for r in rows:
+        order = Order(r["id"], r["priority"], r["pickable"],
+                      {l["sku"]: l["n"] for l in lines if l["order_id"] == r["id"] and l["n"] > 0})
+        for t in (t for t in tasks if t["order_id"] == r["id"]):
+            if _paused(t):
+                order.paused, order.needs = t["id"], missing.get(t["id"], {})
+            elif t["status"] in OPEN_TASK and not t["error"] and t["id"] not in started:
+                order.unstarted, order.unstarted_status, order.holds = t["id"], t["status"], reserved.get(t["id"], {})
+            else:
+                order.started = t["id"]
+        orders.append(order)
+
+    put_away_rows = await fetch_all(
+        """SELECT DISTINCT t.id FROM tasks t JOIN task_steps s ON s.task_id = t.id
+           WHERE t.kind = 'replenishment' AND t.status IN ('planned', 'queued') AND s.action = 'pick'
+             AND s.status = 'pending' AND s.args->>'location_id' = %s""", RECEIVING)
+    put_aways = await _remaining([r["id"] for r in put_away_rows], ("pending",))
+    supply = {r["sku"]: r["n"] for r in await fetch_all(
+        """SELECT i.sku, SUM(i.quantity - i.reserved)::INT AS n FROM inventory i
+           JOIN locations l ON l.id = i.location_id WHERE l.kind IN ('storage', 'staging') GROUP BY i.sku""")}
+    receiving = {r["sku"]: r["n"] for r in await fetch_all(
+        """SELECT i.sku, (i.quantity - i.reserved)::INT AS n FROM inventory i JOIN products p ON p.sku = i.sku
+           WHERE i.location_id = %s AND i.quantity > i.reserved AND p.robot_pickable""", RECEIVING)}
+    return Snapshot(dock, orders, supply, receiving, put_aways)
 
 
-async def _needs(order: dict, paused: dict | None) -> dict[str, int]:
-    if paused:
-        rows = await fetch_all(
-            """SELECT args->>'sku' AS sku, SUM((args->>'quantity')::int - COALESCE((args->>'picked')::int, 0))::INT AS n
-               FROM task_steps WHERE task_id = %s AND action = 'pick' AND status = 'skipped'
-                 AND args->>'missing' = 'true' AND NOT args ? 'reallocated' GROUP BY 1""", paused["id"])
-    else:
-        rows = await fetch_all(
-            "SELECT sku, (quantity - picked_qty)::INT AS n FROM order_lines WHERE order_id = %s", order["id"])
-    return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
+def _fits(needs: dict[str, int], supply: dict[str, int]) -> bool:
+    return all(supply.get(sku, 0) >= n for sku, n in needs.items())
+
+
+def _take(needs: dict[str, int], supply: dict[str, int]) -> None:
+    for sku, n in needs.items():
+        supply[sku] = supply.get(sku, 0) - n
+
+
+def _shortfall(needs: dict[str, int], supply: dict[str, int]) -> dict[str, int]:
+    return {sku: n - max(supply.get(sku, 0), 0) for sku, n in needs.items() if supply.get(sku, 0) < n}
+
+
+def decide(state: Snapshot, solvers: tuple[str, ...] = SOLVERS) -> Actions:
+    actions = Actions()
+    supply = dict(state.supply)
+    if PREEMPT in solvers:
+        for held in [o.holds for o in state.orders if o.unstarted] + list(state.put_aways.values()):
+            _take({sku: -n for sku, n in held.items()}, supply)
+
+    for order in state.orders:
+        if not order.pickable:
+            actions.manual.append(order)
+        elif order.started:
+            actions.keep.append(order)
+        elif order.paused:
+            if RESOLVE not in solvers:
+                actions.keep.append(order)
+            elif _fits(order.needs, supply):
+                _take(order.needs, supply)
+                actions.resume.append(order)
+            else:
+                actions.abandon.append(order)
+        elif order.unstarted:
+            if PREEMPT not in solvers or _fits(order.holds, supply):
+                if PREEMPT in solvers:
+                    _take(order.holds, supply)
+                (actions.queue if order.unstarted_status == "planned" else actions.keep).append(order)
+            else:
+                actions.cancel.append(order.unstarted)
+                actions.short.append((order, _shortfall(order.holds, supply)))
+        elif ALLOCATE in solvers and _fits(order.needs, supply):
+            _take(order.needs, supply)
+            actions.dispatch.append(order)
+        elif ALLOCATE in solvers:
+            actions.short.append((order, _shortfall(order.needs, supply)))
+
+    for task_id, held in state.put_aways.items() if PREEMPT in solvers else ():
+        if _fits(held, supply):
+            _take(held, supply)
+        else:
+            actions.cancel.append(task_id)
+    if PUT_AWAY in solvers:
+        released = {sku: n for t in actions.cancel for sku, n in state.put_aways.get(t, {}).items()}
+        for sku, n in state.receiving.items():
+            surplus = min(n + released.get(sku, 0), max(supply.get(sku, 0), 0))
+            if surplus > 0:
+                actions.put_away[sku] = surplus
+    if FLAG not in solvers:
+        actions.manual, actions.short = [], []
+    return actions
 
 
 async def _flag(order_id: int, type_: str, message: str) -> bool:
-    if await fetch_one("SELECT id FROM exceptions WHERE order_id = %s AND type = %s LIMIT 1", order_id, type_):
+    if await fetch_one("SELECT id FROM exceptions WHERE order_id = %s AND type = %s AND status = 'open' LIMIT 1",
+                       order_id, type_):
         return False
     await warehouse.raise_exception(type_, message, "warning", order_id=order_id)
     return True
@@ -106,20 +199,6 @@ async def _put_away_bin(sku: str) -> str:
     return row["id"]
 
 
-async def _put_away(robot_id: str, conversation_id: str | None) -> list[dict]:
-    rows = await fetch_all(
-        """SELECT i.sku, (i.quantity - i.reserved)::INT AS n FROM inventory i JOIN products p ON p.sku = i.sku
-           WHERE i.location_id = %s AND i.quantity > i.reserved AND p.robot_pickable ORDER BY i.sku""", RECEIVING)
-    moves = []
-    for row in rows:
-        target = await _put_away_bin(row["sku"])
-        task = await warehouse.plan_relocation(row["sku"], RECEIVING, target, row["n"], robot_id, conversation_id,
-                                               kind="replenishment")
-        await warehouse.dispatch_task(task["task_id"])
-        moves.append({"sku": row["sku"], "quantity": row["n"], "to": target, "task_id": task["task_id"]})
-    return moves
-
-
 async def _picked(task_id: int) -> dict[str, int]:
     rows = await fetch_all(
         """SELECT args->>'sku' AS sku, SUM(COALESCE((args->>'picked')::int, 0))::INT AS n FROM task_steps
@@ -134,9 +213,9 @@ async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
     return {sku: n for sku, n in held.items() if n > 0}
 
 
-async def _return_picks(task: dict, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
-    picked = await _in_tote(await _picked(task["id"]), robot_id)
-    await warehouse.cancel_task(task["id"])
+async def _return_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
+    picked = await _in_tote(await _picked(task_id), robot_id)
+    await warehouse.cancel_task(task_id)
     if not picked:
         return None
     steps = []
@@ -165,117 +244,92 @@ async def _wait(task_ids: list[int], timeout_s: float = 600) -> None:
     raise WarehouseError(f"returning picked units (tasks {task_ids}) did not finish in time")
 
 
-async def _decide(orders: list[dict], supply: dict[str, int]) -> list[dict]:
-    decisions = []
-    for order in orders:
-        paused = next((t for t in order["tasks"] if _paused(t)), None)
-        if not order["pickable"]:
-            decisions.append({"order": order, "action": "manual"})
-            continue
-        if order["tasks"] and not paused:
-            decisions.append({"order": order, "action": "in_flight", "task_id": order["tasks"][0]["id"]})
-            continue
-        needs = await _needs(order, paused)
-        if all(supply.get(sku, 0) >= n for sku, n in needs.items()):
-            for sku, n in needs.items():
-                supply[sku] -= n
-            decisions.append({"order": order, "action": "resume" if paused else "dispatch", "paused": paused})
-        else:
-            short = {sku: n - supply.get(sku, 0) for sku, n in needs.items() if supply.get(sku, 0) < n}
-            decisions.append({"order": order, "action": "short", "paused": paused, "short": short})
-
-    return decisions
+def _entry(order: Order) -> dict:
+    return {"order_id": order.id, "priority": order.priority}
 
 
-async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
-    orders = await _orders(dock)
-    released = await _release(orders)
-    supply = await _supply()
-    decisions = await _decide(orders, supply)
-
-    abandoned = [d for d in decisions if d["action"] == "short" and d["paused"]]
-    if abandoned:
-        returns = [await _return_picks(d["paused"], d["order"]["id"], robot_id, conversation_id) for d in abandoned]
-        await _wait([t for t in returns if t])
-        report = await plan_shift(dock, robot_id, conversation_id)
-        report["released_tasks"] = released + report["released_tasks"]
-        report["returned_to_shelf"] = [{"order_id": d["order"]["id"], "cancelled_task": d["paused"]["id"],
-                                        "return_task": t} for d, t in zip(abandoned, returns)]
-        return report
-
-    report = {"dock": dock, "released_tasks": released, "dispatched": [], "resumed": [], "in_flight": [],
+async def apply(state: Snapshot, actions: Actions, robot_id: str, conversation_id: str | None) -> dict:
+    report = {"dock": state.dock, "released_tasks": [], "dispatched": [], "resumed": [], "in_flight": [],
               "flagged": [], "put_away": []}
-    for d in decisions:
-        order, entry = d["order"], {"order_id": d["order"]["id"], "priority": d["order"]["priority"]}
-        if d["action"] == "dispatch":
-            task = await warehouse.plan_fulfillment(order["id"], robot_id, dock, conversation_id, include_receiving=True)
-            await warehouse.dispatch_task(task["task_id"])
-            cross_dock = any(p["location_id"] == RECEIVING for p in task["picks"])
-            report["dispatched"].append({**entry, "task_id": task["task_id"], "cross_dock": cross_dock})
-        elif d["action"] == "resume":
-            while True:
-                try:
-                    sources = await warehouse.reallocate_missing_stock(d["paused"]["id"], include_receiving=True)
-                except WarehouseError:
-                    break
-                if sources is None:
-                    raise WarehouseError(f"reallocation for task {d['paused']['id']} unexpectedly found no stock")
-            await warehouse.dispatch_task(d["paused"]["id"])
-            report["resumed"].append({**entry, "task_id": d["paused"]["id"]})
-        elif d["action"] == "in_flight":
-            report["in_flight"].append({**entry, "task_id": d["task_id"]})
-        elif d["action"] == "manual":
-            await _flag(order["id"], "manual_handling",
-                        f"Order {order['id']} has a non-robot-pickable item; route it to manual picking")
-            report["flagged"].append({**entry, "reason": "manual handling"})
-        else:
-            missing = ", ".join(f"{sku} short {n}" for sku, n in d["short"].items())
-            await _flag(order["id"], "stock_shortage",
-                        f"Order {order['id']} (P{order['priority']}) cannot be filled after higher-priority orders: "
-                        f"{missing}")
-            report["flagged"].append({**entry, "reason": missing})
-    report["put_away"] = await _put_away(robot_id, conversation_id)
+    for task_id in actions.cancel:
+        await warehouse.cancel_task(task_id)
+        report["released_tasks"].append(task_id)
+    for order in actions.resume:
+        while True:
+            try:
+                sources = await warehouse.reallocate_missing_stock(order.paused, include_receiving=True)
+            except WarehouseError:
+                break
+            if sources is None:
+                raise WarehouseError(f"reallocation for task {order.paused} unexpectedly found no stock")
+        await warehouse.dispatch_task(order.paused)
+        report["resumed"].append({**_entry(order), "task_id": order.paused})
+    for order in actions.queue:
+        await warehouse.dispatch_task(order.unstarted)
+        report["in_flight"].append({**_entry(order), "task_id": order.unstarted})
+    for order in actions.keep:
+        report["in_flight"].append({**_entry(order), "task_id": order.started or order.unstarted or order.paused})
+    for order in actions.dispatch:
+        task = await warehouse.plan_fulfillment(order.id, robot_id, state.dock, conversation_id, include_receiving=True)
+        await warehouse.dispatch_task(task["task_id"])
+        cross_dock = any(p["location_id"] == RECEIVING for p in task["picks"])
+        report["dispatched"].append({**_entry(order), "task_id": task["task_id"], "cross_dock": cross_dock})
+    for order in actions.manual:
+        await _flag(order.id, "manual_handling",
+                    f"Order {order.id} has a non-robot-pickable item; route it to manual picking")
+        report["flagged"].append({**_entry(order), "reason": "manual handling"})
+    for order, short in actions.short:
+        missing = ", ".join(f"{sku} short {n}" for sku, n in short.items())
+        await _flag(order.id, "stock_shortage",
+                    f"Order {order.id} (P{order.priority}) cannot be filled after higher-priority orders: {missing}")
+        report["flagged"].append({**_entry(order), "reason": missing})
+    free = (await read_state(state.dock)).receiving if actions.put_away else {}
+    for sku, n in actions.put_away.items():
+        n = min(n, free.get(sku, 0))
+        if n <= 0:
+            continue
+        target = await _put_away_bin(sku)
+        task = await warehouse.plan_relocation(sku, RECEIVING, target, n, robot_id, conversation_id, kind="replenishment")
+        await warehouse.dispatch_task(task["task_id"])
+        report["put_away"].append({"sku": sku, "quantity": n, "to": target, "task_id": task["task_id"]})
     return report
 
 
-async def _receiving() -> dict[str, int]:
-    rows = await fetch_all(
-        """SELECT i.sku, (i.quantity - i.reserved)::INT AS n FROM inventory i JOIN products p ON p.sku = i.sku
-           WHERE i.location_id = %s AND i.quantity > i.reserved AND p.robot_pickable""", RECEIVING)
-    return {r["sku"]: r["n"] for r in rows}
+async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
+    solvers = tuple(settings.shift_solvers)
+    returned = []
+    for _ in range(5):
+        state = await read_state(dock)
+        actions = decide(state, solvers)
+        if not actions.abandon:
+            break
+        tasks = [await _return_picks(o.paused, o.id, robot_id, conversation_id) for o in actions.abandon]
+        await _wait([t for t in tasks if t])
+        returned += [{"order_id": o.id, "cancelled_task": o.paused, "return_task": t}
+                     for o, t in zip(actions.abandon, tasks)]
+    report = await apply(state, actions, robot_id, conversation_id)
+    if returned:
+        report["returned_to_shelf"] = returned
+    return report
 
 
 async def allocate_preview(dock: str) -> dict:
-    orders = await _orders(dock)
-    releasable = await _releasable(orders)
-    kept = {t["id"]: o["id"] for o in orders for t in o["tasks"] if t["id"] in releasable}
-    _drop_tasks(orders, releasable)
-    supply = await _supply()
-    for sku, n in (await _reserved_by(releasable)).items():
-        supply[sku] = supply.get(sku, 0) + n
-    decisions = await _decide(orders, supply)
-
+    state = await read_state(dock)
+    actions = decide(state, tuple(settings.shift_solvers))
     proposal = []
-    for d in decisions:
-        order = d["order"]
-        entry = {"order_id": order["id"], "priority": order["priority"], "action": d["action"]}
-        unstarted = [t for t, o in kept.items() if o == order["id"]]
-        if unstarted:
-            entry["unstarted_tasks"] = unstarted
-        if d.get("paused"):
-            entry["paused_task"] = d["paused"]["id"]
-            if d["action"] == "short":
-                entry["paused_task_picked"] = await _picked(d["paused"]["id"])
-        if d["action"] == "short":
-            entry["short"] = d["short"]
-        if d["action"] == "in_flight":
-            entry["task_id"] = d["task_id"]
-        proposal.append(entry)
-    receiving = await _receiving()
-    surplus = {sku: min(n, supply.get(sku, 0)) for sku, n in receiving.items() if supply.get(sku, 0) > 0}
-    replenishment = [t for t in releasable if t not in kept]
-    return {"dock": dock, "orders": proposal, "unallocated_supply": {k: v for k, v in supply.items() if v > 0},
-            "receiving_surplus": surplus, "unstarted_receiving_put_aways": replenishment}
+    for kind, orders in (("dispatch", actions.dispatch), ("resume", actions.resume), ("in_flight", actions.keep),
+                         ("in_flight", actions.queue), ("manual", actions.manual),
+                         ("short", [o for o, _ in actions.short]), ("return_and_replan", actions.abandon)):
+        for order in orders:
+            entry = {**_entry(order), "action": kind}
+            if order.paused:
+                entry["paused_task"] = order.paused
+            if kind == "short":
+                entry["short"] = next(s for o, s in actions.short if o is order)
+            proposal.append(entry)
+    proposal.sort(key=lambda e: (e["priority"], e["order_id"]))
+    return {"dock": dock, "orders": proposal, "tasks_to_release": actions.cancel,
+            "receiving_surplus": actions.put_away}
 
 
 async def release_task(task_id: int, robot_id: str, conversation_id: str | None) -> dict:
@@ -286,7 +340,7 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
         raise WarehouseError(f"task {task_id} is {task['status']}; only planned or queued tasks can be released")
     picked = await _picked(task_id)
     returned = await _in_tote(picked, robot_id)
-    return_task = await _return_picks(task, task["order_id"], robot_id, conversation_id)
+    return_task = await _return_picks(task_id, task["order_id"], robot_id, conversation_id)
     gone = {sku: n - returned.get(sku, 0) for sku, n in picked.items() if n > returned.get(sku, 0)}
     report = {"cancelled_task": task_id, "order_id": task["order_id"], "returned": returned, "return_task": return_task}
     if gone:

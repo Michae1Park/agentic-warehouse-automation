@@ -32,6 +32,7 @@ class ResetRequest(BaseModel):
     agent_allocator: bool = False
     agent_preview: bool = False
     agent_closeout: bool = False
+    shift_solvers: list[str] = ["allocate", "preempt", "resolve", "flag", "put_away"]
     agent_temperature: float = 0.2
     agent_harness: list[str] = []
     compaction_tokens: int | None = None
@@ -89,6 +90,7 @@ async def reset(request: ResetRequest, http_request: Request):
     settings.agent_allocator = request.agent_allocator
     settings.agent_preview = request.agent_preview
     settings.agent_closeout = request.agent_closeout
+    settings.shift_solvers = request.shift_solvers
     settings.agent_temperature = request.agent_temperature
     settings.agent_harness = set(request.agent_harness)
     settings.compaction_tokens = request.compaction_tokens
