@@ -8,8 +8,9 @@ RUNS = {
     "Full harness + thinking ≤ 256": "xl_thinking/full-think-256",
     "No harness + plan_shift": "xl_allocator/pol-alloc",
     "Full harness + plan_shift": "xl_allocator/full-pol-alloc-auto",
+    "H1, H2, H5 + plan_shift + shift closer": "xl_closer/h125-pol-close",
 }
-UNRESOLVED = "unresolved_subgoal"
+ORDER_FLAGS = ("stock_shortage", "manual_handling")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from app.sim.scenarios import STRESS_PICKABLE  # noqa: E402
 
@@ -42,7 +43,8 @@ def trial_metrics(row: dict) -> dict:
     shipped = {i for i in robot if final["orders"][i]["status"] == "completed"}
     fillable = ideal_fill(initial, row.get("missing", []), robot, lines)
     needs_flag = {i for i in shift if i not in shipped}
-    flagged = {str(e["order_id"]) for e in final["exceptions"] if e.get("order_id") and e["type"] != UNRESOLVED}
+    flagged = {str(e["order_id"]) for e in final["exceptions"]
+               if e.get("order_id") and e["type"] in ORDER_FLAGS and e["status"] == "open"}
     statuses = [t["status"] for t in final["tasks"]]
     out = {
         "shipped": len(shipped),
