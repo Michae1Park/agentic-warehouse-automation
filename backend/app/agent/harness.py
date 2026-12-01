@@ -1,7 +1,7 @@
 import json
 import re
 
-from .. import warehouse
+from .. import shift, warehouse
 from ..config import settings
 from ..db import fetch_all, fetch_one
 from ..warehouse import WarehouseError
@@ -11,9 +11,10 @@ CHECK_TYPES = ("order_dispatched", "order_flagged", "order_untouched", "order_wi
 STATUSES = ("open", "in_progress", "done", "failed", "dropped")
 UNFINISHED = ("open", "in_progress", "failed")
 ACTIVE_TASK = ("planned", "queued", "running")
-ROBOT_TOOLS = {"plan_fulfillment", "dispatch_task", "reallocate_pick", "clear_blocker",
-               "relocate_stock", "replenish_stock", "inspect_inventory"}
-STOCK_TOOLS = {"plan_fulfillment", "reallocate_pick"}
+ROBOT_TOOLS = {"plan_fulfillment", "dispatch_task", "reallocate_pick", "clear_blocker", "release_task", "cancel_task",
+               "relocate_stock", "replenish_stock", "inspect_inventory", "fulfill_orders", "change_order",
+               "close_location", "count_stock", "move_stock", "close_shift"}
+STOCK_TOOLS = {"plan_fulfillment", "reallocate_pick", "move_stock"}
 RECEIVING = "STAGING-1"
 UNRESOLVED = "unresolved_subgoal"
 SKU_PATTERN = re.compile(r"SKU-\d+")
@@ -147,31 +148,40 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
     return reply
 
 
-async def sync_shift_plan(conversation_id: str, report: dict) -> dict:
-    subgoals = [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} (P{e['priority']})",
-                 "check": "order_dispatched", "order_id": e["order_id"]}
-                for key in ("dispatched", "resumed", "in_flight", "deferred") for e in report.get(key, [])]
-    subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']}: {e['reason']}",
-                  "check": "order_flagged", "order_id": e["order_id"]} for e in report["flagged"]]
+async def dock_subgoals(dock: str) -> list[dict]:
+    preview = await shift.allocate_preview(dock)
+    flag = {"short": "order_flagged", "manual": "order_flagged"}
+    subgoals = [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} (P{e['priority']}) {e['action']}",
+                 "check": flag.get(e["action"], "order_dispatched"), "order_id": e["order_id"]}
+                for e in preview["orders"]]
     subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} {e['status']}",
-                  "check": "order_withheld", "order_id": e["order_id"]} for e in report.get("withheld", [])]
-    subgoals += [{"id": f"put-{m['sku']}", "title": f"put away {m['quantity']} {m['sku']} to {m['to']}",
-                  "check": "stock_put_away", "sku": m["sku"]} for m in report["put_away"]]
+                  "check": "order_withheld", "order_id": e["order_id"]} for e in await shift.withheld(dock)]
+    subgoals += [{"id": f"put-{sku}", "title": f"put away {n} {sku}", "check": "stock_put_away", "sku": sku}
+                 for sku, n in preview["receiving_surplus"].items()]
     others = await fetch_all("SELECT id FROM orders WHERE status = 'pending' AND dispatch_location <> %s ORDER BY id",
-                             report["dock"])
+                             dock)
     subgoals += [{"id": f"o{o['id']}", "title": f"order {o['id']} (other dock)", "check": "order_untouched",
                   "order_id": o["id"]} for o in others]
-    previous = await active_plan(conversation_id)
-    if previous:
-        await fetch_one("UPDATE agent_plans SET active = false WHERE id = %s RETURNING id", previous["id"])
-    plan = await fetch_one(
-        "INSERT INTO agent_plans (conversation_id, objective, reviewed) VALUES (%s, %s, %s) RETURNING id",
-        conversation_id, f"ship {report['dock']} by priority", bool(previous and previous["reviewed"]),
-    )
-    items = [{**s, "depends_on": []} for s in subgoals]
-    await _insert(plan["id"], items)
-    await log_event(conversation_id, "revision", "plan_shift rewrote the plan")
-    return {"plan_id": plan["id"], "subgoals": len(items)}
+    return subgoals
+
+
+async def update_plan(ctx, action: str, objective: str | None = None, dispatch_location: str | None = None,
+                      subgoals: list[dict] | None = None, id: str | None = None, status: str | None = None,
+                      note: str | None = None, check: str | None = None, order_id: int | None = None,
+                      task_id: int | None = None):
+    if action == "create":
+        items = {s["id"]: s for s in await dock_subgoals(dispatch_location)} if dispatch_location else {}
+        items.update({str(s.get("id")): s for s in subgoals or []})
+        if not items:
+            raise WarehouseError("create needs dispatch_location or subgoals")
+        return await create_plan(ctx, objective or f"ship {dispatch_location}", list(items.values()))
+    if action == "add":
+        return await add_subgoals(ctx, subgoals or [])
+    if action == "update":
+        if not id or not status:
+            raise WarehouseError("update needs id and status")
+        return await update_subgoal(ctx, id, status, note, check, order_id, task_id)
+    raise WarehouseError("action must be create, add or update")
 
 
 async def auto_close(plan_id: int) -> None:
@@ -185,15 +195,10 @@ async def auto_close(plan_id: int) -> None:
         await _progressed(plan_id)
 
 
-async def get_plan(ctx):
-    plan = await _require_plan(ctx.conversation_id)
-    return {"objective": plan["objective"], "table": render_table(await plan_subgoals(plan["id"]))}
-
-
 async def _require_plan(conversation_id: str) -> dict:
     plan = await active_plan(conversation_id)
     if not plan:
-        raise WarehouseError("no active plan; call create_plan first")
+        raise WarehouseError("no active plan; call update_plan with action create first")
     return plan
 
 
@@ -268,7 +273,7 @@ def render_table(rows: list[dict]) -> str:
 async def plan_message(conversation_id: str) -> str:
     plan = await active_plan(conversation_id)
     if not plan:
-        return "[HARNESS PLAN] No plan yet. Call plan_shift (it writes the plan) or create_plan before any robot action."
+        return "[HARNESS PLAN] No plan yet. Call update_plan (action create) before any robot action."
     await auto_close(plan["id"])
     plan = await active_plan(conversation_id)
     text = f"[HARNESS PLAN] Objective: {plan['objective']}\n{render_table(await plan_subgoals(plan['id']))}"
@@ -282,10 +287,10 @@ async def gate(conversation_id: str, tool_name: str) -> str | None:
         return None
     plan = await active_plan(conversation_id)
     if not plan:
-        return "no plan yet: call create_plan (one subgoal per order or chore) before robot actions"
+        return "no plan yet: call update_plan with action create before robot actions"
     if plan["needs_revision"]:
-        return (f"plan revision required first ({plan['needs_revision']}): call update_subgoal, add_subgoals "
-                "or create_plan")
+        return (f"plan revision required first ({plan['needs_revision']}): call update_plan "
+                "(update, add or create)")
     return None
 
 
@@ -340,7 +345,7 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
     lines.append("Affected subgoals: " + (", ".join(affected) or "none in the plan"))
     lines.append("Priority conflicts: " + ("; ".join(conflicts) or "none"))
     if plan:
-        lines.append("Revise the remaining plan (update_subgoal / add_subgoals / create_plan) before the next robot "
+        lines.append("Revise the remaining plan with update_plan before the next robot "
                      "action. An order that can no longer be filled should switch to check order_flagged.")
         await fetch_one("UPDATE agent_plans SET needs_revision = %s WHERE id = %s RETURNING id", reason[:300], plan["id"])
     await log_event(conversation_id, "replan", reason)
@@ -434,7 +439,8 @@ async def final_review(conversation_id: str) -> str | None:
         await log_event(conversation_id, "review", f"{len(stalled)} open")
         listing = "\n".join(f"- {s['key']}: {reason}" for s, reason in stalled)
         return ("[HARNESS REVIEW] You are about to finish, but these subgoals fail their check:\n" + listing +
-                "\nClose each one now (act, flag with report_exception, or revise the plan), or state why it stays open. "
+                "\nClose each one now (act, call close_shift, flag with report_exception, or revise the plan), or state "
+                "why it stays open. "
                 "Anything still open after this turn is reported as an unresolved exception.")
     for s, reason in stalled:
         await warehouse.raise_exception(UNRESOLVED, f"Unresolved subgoal {s['key']} ({s['title']}): {reason}", "warning",
@@ -458,26 +464,22 @@ SUBGOAL = {"type": "object", "properties": {
 
 
 def plan_tools(tool_cls, params) -> list:
-    return [
-        tool_cls("create_plan",
-                 "Write the plan for the manager's request: one subgoal per order or chore, each with a post-condition "
-                 "check. Replaces any active plan.",
-                 params({"objective": {"type": "string"}, "subgoals": {"type": "array", "items": SUBGOAL}},
-                        ["objective", "subgoals"]), create_plan),
-        tool_cls("update_subgoal",
-                 "Set a subgoal's status (open, in_progress, done, failed, dropped), optionally changing its check or "
-                 "target when the plan changes.",
-                 params({"id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)},
-                         "note": {"type": "string"}, "check": {"type": "string", "enum": list(CHECK_TYPES)},
-                         "order_id": {"type": "integer"}, "task_id": {"type": "integer"}}, ["id", "status"]),
-                 update_subgoal),
-        tool_cls("add_subgoals", "Add subgoals to the active plan.",
-                 params({"subgoals": {"type": "array", "items": SUBGOAL}}, ["subgoals"]), add_subgoals),
-        tool_cls("get_plan", "Show the active plan.", params(), get_plan),
-    ]
+    return [tool_cls(
+        "update_plan",
+        "Write or revise the plan. create: one subgoal per order or chore, each with a post-condition check; with "
+        "dispatch_location it starts from one subgoal per order of that area (checks from the current allocation, "
+        "id o<order>) and your subgoals override or extend it; replaces any active plan. add: add subgoals. update: "
+        "set a subgoal's status (done runs its check) and optionally change its check or target.",
+        params({"action": {"type": "string", "enum": ["create", "add", "update"]},
+                "objective": {"type": "string"}, "dispatch_location": {"type": "string"},
+                "subgoals": {"type": "array", "items": SUBGOAL},
+                "id": {"type": "string"}, "status": {"type": "string", "enum": list(STATUSES)},
+                "note": {"type": "string"}, "check": {"type": "string", "enum": list(CHECK_TYPES)},
+                "order_id": {"type": "integer"}, "task_id": {"type": "integer"}}, ["action"]),
+        update_plan)]
 
 
-PLAN_TOOL_NAMES = {"create_plan", "update_subgoal", "add_subgoals", "get_plan"}
+PLAN_TOOL_NAMES = {"update_plan"}
 
 
 SUMMARY_PROMPT = (

@@ -59,20 +59,21 @@ Existing components, regrouped. ✚ = new or changed.
 - `close_shift` is called by the model; verification blocks finishing while subgoals are open and points to `close_shift`
 - Plan gate kept: execute tools (macro and micro) refuse until a plan exists and while an event requires a revision
 
-## Tool graph
+## Tool graph (implemented)
 
-Each macro is a node that owns its micro tools; micro tools declare their order (`requires` → `next`). The model always sees the macros + `update_plan` + `open_tools`; a group's micro tools are added when it is opened.
+Code: `backend/app/agent/tools/` — `base.py` (Tool with `group` and `next`), `macro.py`, `micro.py`, `graph.py`. The model always sees 10 macros + `update_plan`; a micro group is added when it is opened and stays for the conversation (the list only grows, so prompt caching holds).
 
-| Macro (always visible) | Micro group (on demand) | Micro order |
+| Macro (always visible) | Micro group (on demand) | Micro order (`next`) |
 |---|---|---|
-| `get_shift_state` | `orders` | `list_orders`, `get_order`, `list_dispatch_areas`, `list_exceptions`, `get_robot_status` |
-| `inspect_stock` | `stock` | `find_stock`, `get_location`, `find_empty_bins` |
-| `fulfill_orders` | `fulfillment` | `plan_fulfillment` → `dispatch_task` → `get_task_status` / `wait_for_task` → on pause: `reallocate_pick` \| `clear_blocker` \| `release_task` |
-| `change_order` | `order_changes` | `cancel_task` |
-| `count_stock` / `move_stock` | `inventory` | `inspect_inventory` / `relocate_stock` / `replenish_stock` → `wait_for_task` |
-| `close_location`, `close_shift`, `report_exception` | — | — |
+| `get_shift_state`, `report_exception` | `orders` | `list_orders`, `get_order`, `list_dispatch_areas`, `list_exceptions`, `get_robot_status` |
+| `inspect_stock` | `stock` | `find_stock`, `get_location`, `find_empty_bins` → `relocate_stock` |
+| `fulfill_orders` | `fulfillment` | `plan_fulfillment` → `dispatch_task` → `wait_for_task` / `get_task_status` → `reallocate_pick` \| `clear_blocker` \| `release_task`; `cancel_task` |
+| `count_stock`, `move_stock` | `inventory` | `inspect_inventory` / `relocate_stock` / `replenish_stock` → `dispatch_task` |
+| `change_order`, `close_location`, `close_shift`, `open_tools` | — | — |
 
-**Expansion**
-- `open_tools(group)` adds the group's tools for the rest of the run (cache-friendly: the list only grows)
-- A macro that returns `needs_decision` opens its group automatically and names the micro tool to use next
-- Each micro result lists its valid `next` tools from the graph
+- `hold_order`, `cancel_order`, `set_order_priority`, `quarantine_location` were dropped: `change_order` and `close_location` do exactly the same
+- `create_plan`, `add_subgoals`, `update_subgoal`, `get_plan` merged into `update_plan(action=create|add|update)`; `create` with `dispatch_location` starts from one subgoal per order (checks from the allocation) that the model overrides
+- Calling a micro tool opens its group; each micro result carries `next_tools`
+- `fulfill_orders` returns `needs_decision` for named orders it could not place and opens `fulfillment`
+- `close_shift` only re-plans orders already started; it lists open orders that are neither shipped nor flagged
+- Plan gate covers every execute tool (macro and micro)

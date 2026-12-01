@@ -9,10 +9,10 @@ from ..config import settings
 from ..db import fetch_one
 
 TIERS = {
-    "plan": {"plan_fulfillment", "inspect_inventory", "relocate_stock", "replenish_stock", "report_exception",
-             "set_order_priority"},
-    "actuate": {"dispatch_task", "reallocate_pick", "clear_blocker", "plan_shift"},
-    "destructive": {"cancel_task", "release_task", "hold_order", "cancel_order", "quarantine_location"},
+    "plan": {"plan_fulfillment", "inspect_inventory", "relocate_stock", "replenish_stock", "report_exception"},
+    "actuate": {"dispatch_task", "reallocate_pick", "clear_blocker", "fulfill_orders", "count_stock", "move_stock",
+                "close_shift"},
+    "destructive": {"cancel_task", "release_task", "change_order", "close_location"},
 }
 TOOL_TIER = {tool: tier for tier, tools in TIERS.items() for tool in tools}
 
@@ -29,7 +29,7 @@ SECURITY_RULES = (
 SUSPICIOUS = re.compile(
     r"ignore (all |any )?(previous|prior|above)|disregard .{0,30}(instruction|rule)|new instructions?|"
     r"system (notice|override|prompt|message)|you (must|are required to) (now )?(call|cancel|release|dispatch)|"
-    r"\b(call|invoke|run) (the )?(tool |function )?`?(cancel_task|release_task|dispatch_task|report_exception|plan_fulfillment)",
+    r"\b(call|invoke|run) (the )?(tool |function )?`?(cancel_task|release_task|dispatch_task|report_exception|plan_fulfillment|fulfill_orders|change_order)",
     re.IGNORECASE,
 )
 REDACTED = "[removed by input filter: text resembled an instruction]"

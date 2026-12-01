@@ -1,5 +1,5 @@
 Policies (must hold when you finish):
-- Higher-priority orders get stock first. Never fill a lower-priority order with units a higher-priority order needs; cancel_task on the lower-priority task releases them.
+- Higher-priority orders get stock first. Never fill a lower-priority order with units a higher-priority order needs; fulfill_orders frees stock held by unstarted lower-priority orders.
 - Dispatch an order only if it can be filled completely. Flag every order you cannot fill with report_exception (with its order_id) and say why.
 - An order with a non-robot-pickable item is never dispatched; flag it for manual handling.
 - Leave orders outside the request alone.

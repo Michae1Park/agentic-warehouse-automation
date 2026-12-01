@@ -1,42 +1,9 @@
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
-from typing import Any
-
 import asyncio
 import time
 
-from .. import shift, warehouse
-from ..db import fetch_all, fetch_one
-from . import harness
-
-
-@dataclass
-class ToolContext:
-    conversation_id: str
-    robot_id: str
-
-
-@dataclass
-class Tool:
-    name: str
-    description: str
-    parameters: dict
-    handler: Callable[..., Awaitable[Any]]
-
-    def schema(self) -> dict:
-        return {"type": "function", "function": {
-            "name": self.name, "description": self.description, "parameters": self.parameters,
-        }}
-
-
-def _params(properties: dict | None = None, required: list[str] | None = None) -> dict:
-    return {"type": "object", "properties": properties or {}, "required": required or []}
-
-
-ORDER_ID = {"type": "integer", "description": "Order number, e.g. 1042"}
-LOCATION = {"type": "string", "description": "Location id, e.g. A-01-1 or STAGING-1"}
-PRODUCT = {"type": "string", "description": "SKU (e.g. SKU-1001) or product name"}
-TASK_ID = {"type": "integer", "description": "Task id returned by a planning tool"}
+from ... import shift, warehouse
+from ...db import fetch_all, fetch_one
+from .base import LOCATION, ORDER_ID, PRODUCT, TASK_ID, Tool, ToolContext, params
 
 
 async def list_orders(ctx: ToolContext, status: str | None = None):
@@ -58,22 +25,6 @@ async def list_dispatch_areas(ctx: ToolContext):
            WHERE l.kind = 'dispatch' GROUP BY l.id, l.description ORDER BY l.id""")
 
 
-async def hold_order(ctx: ToolContext, order_id: int, reason: str):
-    return await shift.withdraw_order(order_id, "on_hold", reason, ctx.robot_id, ctx.conversation_id)
-
-
-async def cancel_order(ctx: ToolContext, order_id: int, reason: str):
-    return await shift.withdraw_order(order_id, "cancelled", reason, ctx.robot_id, ctx.conversation_id)
-
-
-async def set_order_priority(ctx: ToolContext, order_id: int, priority: int, reason: str):
-    return await shift.set_priority(order_id, priority, reason)
-
-
-async def quarantine_location(ctx: ToolContext, location_id: str, reason: str):
-    return await shift.quarantine(location_id, reason, ctx.robot_id, ctx.conversation_id)
-
-
 async def find_stock(ctx: ToolContext, sku: str):
     product = await warehouse.resolve_product(sku)
     if "error" in product:
@@ -91,13 +42,6 @@ async def plan_fulfillment(ctx: ToolContext, order_id: int, dispatch_location: s
                            include_receiving: bool = False):
     return await warehouse.plan_fulfillment(order_id, ctx.robot_id, dispatch_location, ctx.conversation_id,
                                             include_receiving)
-
-
-async def plan_shift(ctx: ToolContext, dispatch_location: str):
-    report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id)
-    await harness.log_event(ctx.conversation_id, "shift", dispatch_location)
-    report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
-    return report
 
 
 async def release_task(ctx: ToolContext, task_id: int):
@@ -213,129 +157,79 @@ async def list_exceptions(ctx: ToolContext, status: str | None = "open"):
     )
 
 
-async def report_exception(ctx: ToolContext, type: str, message: str, order_id: int | None = None):
-    return await warehouse.raise_exception(type, message, "warning", order_id=order_id)
-
-
-TOOLS = [
+MICRO_TOOLS = [
     Tool("list_dispatch_areas", "List dispatch areas (loading doors) with their description and open order count.",
-         _params(), list_dispatch_areas),
+         params(), list_dispatch_areas, group="orders"),
     Tool("list_orders", "List orders with customer, priority, dispatch area and notes, optionally filtered by status.",
-         _params({"status": {"type": "string", "enum": ["pending", "in_progress", "completed", "failed", "cancelled"]}}),
-         list_orders),
+         params({"status": {"type": "string", "enum": ["pending", "in_progress", "completed", "failed", "cancelled"]}}),
+         list_orders, group="orders"),
     Tool("get_order", "Get an order with its notes and line items (SKU, product name, quantity, picked quantity).",
-         _params({"order_id": ORDER_ID}, ["order_id"]), get_order),
+         params({"order_id": ORDER_ID}, ["order_id"]), get_order, group="orders"),
     Tool("find_stock", "Find shelf locations and available quantity for a product, given its SKU or its name.",
-         _params({"sku": PRODUCT}, ["sku"]), find_stock),
+         params({"sku": PRODUCT}, ["sku"]), find_stock, group="stock"),
     Tool("get_robot_status", "Get the picking robot's status, position, battery and tote contents.",
-         _params(), get_robot_status),
+         params(), get_robot_status, group="orders"),
     Tool("plan_fulfillment",
          "Reserve inventory for a pending order and create a pick task with an optimized route; send it with "
          "dispatch_task. Fails with a reason if stock is insufficient; if the shortfall is waiting in receiving, plan "
          "again with include_receiving=true to cross-dock it. Does not move the robot.",
-         _params({"order_id": ORDER_ID, "dispatch_location": {
+         params({"order_id": ORDER_ID, "dispatch_location": {
              "type": "string", "description": "Dispatch area, e.g. DISPATCH-1. Defaults to the order's assigned area."},
              "include_receiving": {"type": "boolean", "description":
                  "Also pick straight from the receiving tote (cross-dock) when shelves are short. Default false."}},
              ["order_id"]),
-         plan_fulfillment),
+         plan_fulfillment, group="fulfillment", next=("dispatch_task",)),
     Tool("get_location", "Get a location's contents.",
-         _params({"location_id": LOCATION}, ["location_id"]), get_location),
+         params({"location_id": LOCATION}, ["location_id"]), get_location, group="stock"),
     Tool("find_empty_bins", "List empty storage bins, optionally within one aisle (A, B or C).",
-         _params({"aisle": {"type": "string"}}), find_empty_bins),
+         params({"aisle": {"type": "string"}}), find_empty_bins, group="stock", next=("relocate_stock",)),
     Tool("inspect_inventory",
          "Plan a cycle-count task: the robot visits locations, counts stock visually and corrects the system of record. "
          "Give explicit location_ids or an aisle; with neither, all storage bins are counted.",
-         _params({"location_ids": {"type": "array", "items": {"type": "string"}}, "aisle": {"type": "string"}}),
-         inspect_inventory),
+         params({"location_ids": {"type": "array", "items": {"type": "string"}}, "aisle": {"type": "string"}}),
+         inspect_inventory, group="inventory", next=("dispatch_task",)),
     Tool("relocate_stock",
          "Plan a task moving units of a SKU from one storage location to another, e.g. misplaced stock found by a "
          "cycle count back to the bin where it is recorded short.",
-         _params({"sku": PRODUCT, "from_location": LOCATION, "to_location": LOCATION, "quantity": {"type": "integer"}},
+         params({"sku": PRODUCT, "from_location": LOCATION, "to_location": LOCATION, "quantity": {"type": "integer"}},
                  ["sku", "from_location", "to_location", "quantity"]),
-         relocate_stock),
+         relocate_stock, group="inventory", next=("dispatch_task",)),
     Tool("replenish_stock",
          "Plan a replenishment task moving received stock from the staging/receiving area to a storage bin. Use it to "
          "put away receiving units no order needs, into a bin that already holds the SKU.",
-         _params({"sku": PRODUCT, "to_location": LOCATION, "quantity": {"type": "integer"},
+         params({"sku": PRODUCT, "to_location": LOCATION, "quantity": {"type": "integer"},
                   "from_location": {"type": "string", "description": "Defaults to STAGING-1 (receiving)"}},
                  ["sku", "to_location", "quantity"]),
-         replenish_stock),
+         replenish_stock, group="inventory", next=("dispatch_task",)),
     Tool("dispatch_task", "Send a planned task to the robot for execution. Returns immediately; the robot works asynchronously.",
-         _params({"task_id": TASK_ID}, ["task_id"]), dispatch_task),
+         params({"task_id": TASK_ID}, ["task_id"]), dispatch_task, group="fulfillment", next=("wait_for_task", "get_task_status")),
     Tool("get_task_status", "Get a task's status and per-step progress.",
-         _params({"task_id": TASK_ID}, ["task_id"]), get_task_status),
+         params({"task_id": TASK_ID}, ["task_id"]), get_task_status, group="fulfillment", next=("wait_for_task", "reallocate_pick", "clear_blocker", "release_task")),
     Tool("wait_for_task",
          "Block until a dispatched task finishes, then return its final status. Use only when a following step "
          "depends on that task's outcome (e.g. fulfill after replenishment).",
-         _params({"task_id": TASK_ID, "timeout_s": {"type": "integer"}}, ["task_id"]), wait_for_task),
+         params({"task_id": TASK_ID, "timeout_s": {"type": "integer"}}, ["task_id"]), wait_for_task, group="fulfillment", next=("reallocate_pick", "clear_blocker", "release_task")),
     Tool("clear_blocker",
          "For a task paused because the target item is hidden behind another item (error 'blocked'): insert steps to pick "
          "up the paddle tool, push the blocking item aside with the learned push policy (VLA), and put the paddle back, "
          "before the paused pick. Then call dispatch_task to resume the task.",
-         _params({"task_id": TASK_ID}, ["task_id"]), clear_blocker),
+         params({"task_id": TASK_ID}, ["task_id"]), clear_blocker, group="fulfillment", next=("dispatch_task",)),
     Tool("reallocate_pick",
          "For a task paused because an ordered SKU was not found at a bin (error 'item_not_found'; the bin is already "
          "counted to 0): reserve the missing units from other bins, optionally including the receiving tote, and insert "
-         "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap.",
-         _params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
-         reallocate_pick),
+         "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap. If the gap is held "
+         "by unstarted lower-priority orders or receiving put-aways, those tasks are cancelled to free it and listed in "
+         "preempted_lower_priority; their orders are pending again.",
+         params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
+         reallocate_pick, group="fulfillment", next=("dispatch_task",)),
     Tool("release_task",
          "Cancel a planned or queued task (e.g. one paused on missing stock that you are abandoning) and, if it already "
          "picked units, create and dispatch a return task that stows them back on shelves; the order's picked "
          "quantities are reset so its stock can be reallocated. Call wait_for_task on the return task before "
          "reallocating that stock.",
-         _params({"task_id": TASK_ID}, ["task_id"]), release_task),
+         params({"task_id": TASK_ID}, ["task_id"]), release_task, group="fulfillment", next=("wait_for_task",)),
     Tool("cancel_task", "Cancel a planned or queued task and release its inventory reservations.",
-         _params({"task_id": TASK_ID}, ["task_id"]), cancel_task),
-    Tool("hold_order",
-         "Put an order on hold so it is not shipped this shift: cancels its open tasks (returning picked units to "
-         "shelves) and sets it on_hold. Fails if its task is running.",
-         _params({"order_id": ORDER_ID, "reason": {"type": "string"}}, ["order_id", "reason"]), hold_order),
-    Tool("cancel_order",
-         "Cancel an order: cancels its open tasks (returning picked units to shelves) and sets it cancelled. Fails if "
-         "its task is running.",
-         _params({"order_id": ORDER_ID, "reason": {"type": "string"}}, ["order_id", "reason"]), cancel_order),
-    Tool("set_order_priority",
-         "Change an open order's priority: 1 is highest of the normal tiers, 0 ranks ahead of every priority 1 order.",
-         _params({"order_id": ORDER_ID, "priority": {"type": "integer", "minimum": 0, "maximum": 3},
-                  "reason": {"type": "string"}}, ["order_id", "priority", "reason"]), set_order_priority),
-    Tool("quarantine_location",
-         "Close a storage bin: no task picks from or stows into it again. Open tasks that would visit it are "
-         "cancelled (picked units returned to other bins); re-plan their orders afterwards. Fails if the running task "
-         "still has to visit it.",
-         _params({"location_id": LOCATION, "reason": {"type": "string"}}, ["location_id", "reason"]),
-         quarantine_location),
+         params({"task_id": TASK_ID}, ["task_id"]), cancel_task, group="fulfillment"),
     Tool("list_exceptions", "List operational exceptions.",
-         _params({"status": {"type": "string", "enum": ["open", "resolved", "escalated"]}}), list_exceptions),
-    Tool("report_exception", "Record an operational exception that needs human attention.",
-         _params({"type": {"type": "string", "description": "Short code, e.g. stock_shortage"},
-                  "message": {"type": "string"}, "order_id": ORDER_ID}, ["type", "message"]),
-         report_exception),
+         params({"status": {"type": "string", "enum": ["open", "resolved", "escalated"]}}), list_exceptions, group="orders"),
 ]
-
-SHIFT_TOOL = Tool(
-    "plan_shift",
-    "Allocate stock across every open order for a dispatch area by priority (1 first) and act on it: dispatch each "
-    "order that can be filled (cross-docking from receiving where needed), resume tasks paused on missing stock, "
-    "free stock queued for lower-priority orders when a higher-priority one needs it, flag orders that cannot be "
-    "filled or need manual handling, and put away receiving units no order needs. Idempotent: call it again after "
-    "any stock change (an empty bin, a failed pick) instead of fixing orders one by one. It reads only each order's "
-    "priority, dispatch area and status (on_hold and cancelled orders are skipped), never its notes, and skips "
-    "quarantined bins.",
-    _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
-            ["dispatch_location"]),
-    plan_shift,
-)
-PLAN_TOOLS = harness.plan_tools(Tool, _params)
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL]}
-
-
-PREEMPT_NOTE = (" If the gap is held by unstarted lower-priority orders or receiving put-aways, those tasks are "
-                "cancelled to free it and listed in preempted_lower_priority; their orders are pending again.")
-
-
-def active_tools() -> list[Tool]:
-    tools = [replace(t, description=t.description + PREEMPT_NOTE) if t.name == "reallocate_pick" else t
-             for t in TOOLS]
-    return tools + [SHIFT_TOOL] + PLAN_TOOLS

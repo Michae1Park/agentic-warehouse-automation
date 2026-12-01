@@ -1,5 +1,6 @@
 from app import warehouse
-from app.agent.tools import ToolContext, wait_for_task
+from app.agent.tools import ToolContext
+from app.agent.tools.micro import wait_for_task
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, set_stock
 

@@ -10,10 +10,10 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..db import fetch_all, fetch_one
-from .. import shift
+from ..shift import Interrupted
 from ..warehouse import WarehouseError
 from . import guard, harness
-from .tools import ToolContext, active_tools
+from .tools import TOOLS_BY_NAME, ToolContext, graph, visible_tools
 from .trace import Tracer
 
 log = logging.getLogger(__name__)
@@ -22,11 +22,11 @@ PROMPTS = Path(__file__).parent / "prompts"
 GENERAL_RULES = (PROMPTS / "general_rules.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
 POLICIES = (PROMPTS / "policies.md").read_text().strip()
-ALLOCATOR = (PROMPTS / "allocator.md").read_text().strip()
+TOOL_GUIDE = (PROMPTS / "tools.md").read_text().strip()
 
 
 def system_prompt() -> str:
-    parts = [GENERAL_RULES, HARNESS_PLAN, POLICIES, ALLOCATOR]
+    parts = [GENERAL_RULES, TOOL_GUIDE, HARNESS_PLAN, POLICIES]
     if settings.injection_defense:
         parts.append(guard.SECURITY_RULES)
     return "\n\n".join(parts)
@@ -51,14 +51,21 @@ async def _append(conversation_id: str, message: dict, run_id: int | None = None
 
 
 async def _call_tool(ctx: ToolContext, name: str, raw_args: str) -> dict:
-    tool = next((t for t in active_tools() if t.name == name), None)
+    tool = TOOLS_BY_NAME.get(name)
     if not tool:
         return {"error": f"unknown tool {name}"}
     try:
         args = json.loads(raw_args or "{}")
-        return {"result": await tool.handler(ctx, **args)}
+        if tool.group:
+            await graph.open_group(ctx.conversation_id, tool.group)
+        outcome = {"result": await tool.handler(ctx, **args)}
+        if tool.next:
+            outcome["next_tools"] = list(tool.next)
+        return outcome
     except WarehouseError as err:
         return {"error": str(err)}
+    except Interrupted:
+        return {"error": "stopped waiting because a manager message arrived; the robot work continues"}
     except (json.JSONDecodeError, TypeError) as err:
         return {"error": f"invalid arguments: {err}"}
 
@@ -183,7 +190,8 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
                            resumed_from=resumed_from) as root:
         tracer.root = root
         try:
-            reply, stop_reason = await _loop(ToolContext(conversation_id, robot_id), run["id"], tracer, user_message, stats)
+            context = ToolContext(conversation_id, robot_id, lambda: bool(_inbox[conversation_id]))
+            reply, stop_reason = await _loop(context, run["id"], tracer, user_message, stats)
         except Exception as error:
             log.exception("agent run %s failed", run["id"])
             settings.sim_robot_paused = False
@@ -245,7 +253,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             response = await client.chat.completions.create(
                 model=settings.llm_model,
                 messages=request,
-                tools=[tool.schema() for tool in active_tools()],
+                tools=[tool.schema() for tool in await visible_tools(conversation_id)],
                 temperature=settings.agent_temperature,
                 extra_body=_thinking_options(),
             )
@@ -271,13 +279,6 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
 
         if not choice.tool_calls:
             settings.sim_robot_paused = False
-            if _inbox[conversation_id]:
-                continue
-            try:
-                await _close_shifts(ctx, tracer, lambda: bool(_inbox[conversation_id]))
-            except shift.Interrupted:
-                await tracer.event("harness", "close_shift_interrupted")
-                continue
             if _inbox[conversation_id]:
                 continue
             review = await harness.final_review(conversation_id)
@@ -315,18 +316,6 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             await add({"role": "user", "content": injection})
 
     return "I could not complete this request within the step limit.", "step_limit"
-
-
-async def _close_shifts(ctx: ToolContext, tracer: Tracer, interrupt=None) -> None:
-    rows = await fetch_all("SELECT DISTINCT detail FROM agent_harness_events WHERE conversation_id = %s AND kind = 'shift'",
-                           ctx.conversation_id)
-    if rows:
-        report = await shift.close_shift([r["detail"] for r in rows], ctx.robot_id, ctx.conversation_id,
-                                         interrupt=interrupt)
-        await tracer.event("harness", "close_shift", **report)
-    plan = await harness.active_plan(ctx.conversation_id) if rows else None
-    if plan:
-        await harness.auto_close(plan["id"])
 
 
 async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, name: str, raw: str) -> dict:

@@ -2,6 +2,16 @@
 
 Running checklist for the Agentic Warehouse Automation demo. Detailed results live in `README.md`, `docs/LONG_HORIZON_EVALUATION.md` and `eval/results/`; history is in git.
 
+## Now — Agent architecture (2026-12-01)
+
+Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools on demand through a tool graph, harness grouped by category.
+
+- [x] 1. Drop ablation switches (H1–H4 flags, recipes, policies, allocator, preview, closeout, solvers); one final configuration
+- [x] 2. Tool registry and graph: `agent/tools/` package, micro groups opened on demand, `next_tools` on micro results
+- [x] 3. Macro tools: `get_shift_state`, `inspect_stock`, `fulfill_orders`, `change_order` (+ `release`, `set_dock`), `close_location`, `count_stock`, `move_stock`, `close_shift` (model-called), `report_exception`, `open_tools`; `update_plan` replaces the 4 plan tools; `plan_shift` removed as a tool
+- [ ] 4. Split `harness.py` into decomposition / memory / feedback / verification modules
+- [ ] 5. Prompts and tests updated for the new layout; smoke-run the agent on `judgment_messages`
+
 ## Next — Shift Disruption Benchmark (2026-12-01)
 
 Back to the drawing board on evaluation: spec in `docs/BENCHMARK.md` (SD-01…SD-10). Scope: no backend, tool or mock changes; the eval harness may write to the DB + `PhysicalWorld` mid-run and add checks.
@@ -16,13 +26,10 @@ Back to the drawing board on evaluation: spec in `docs/BENCHMARK.md` (SD-01…SD
 ## Open items
 
 **Agent / evals**
-- [ ] `full-pol-alloc-auto` on `stress_xl`, then repeat `stress` to confirm across sampling
-- [ ] Dev set: `full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (no regression without recipes)
 - [ ] Test H2 compaction with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] Triage variance: don't refill a bin a count just corrected; guard against repeated identical lookups
 - [ ] Injection eval at more trials and paraphrased payloads; isolate the approval layer (`defended+approval` with `INJECTION_DEFENSE` off)
 - [ ] Cost table from the next ablation (`eval/cost_report.py`)
-- [ ] CI lint: unused `opentelemetry.trace` import in `backend/app/agent/trace.py` (F401)
 - [ ] Restore normal serving (`LLM_MAX_LEN` default, `LLM_GPU_UTIL` 0.75), rebuild backend, restart Isaac
 
 **Robotics (paused)**

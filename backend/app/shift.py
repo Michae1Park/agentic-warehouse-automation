@@ -3,7 +3,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from . import warehouse
-from .config import settings
 from .db import fetch_all, fetch_one, pool
 from .warehouse import WarehouseError
 
@@ -74,7 +73,7 @@ async def _started(task_ids: list[int]) -> set[int]:
     return {r["task_id"] for r in rows}
 
 
-async def read_state(dock: str) -> Snapshot:
+async def read_state(dock: str, order_ids: list[int] | None = None) -> Snapshot:
     rows = await fetch_all(
         """SELECT o.id, o.priority, bool_and(p.robot_pickable) AS pickable
            FROM orders o JOIN order_lines l ON l.order_id = o.id JOIN products p ON p.sku = l.sku
@@ -102,7 +101,8 @@ async def read_state(dock: str) -> Snapshot:
             else:
                 order.started = t["id"]
             order.unpicked = {sku: order.unpicked.get(sku, 0) + n for sku, n in reserved.get(t["id"], {}).items()}
-        orders.append(order)
+        if order_ids is None or order.id in order_ids or order.paused or order.started or order.unstarted:
+            orders.append(order)
 
     put_away_rows = await fetch_all(
         """SELECT DISTINCT t.id FROM tasks t JOIN task_steps s ON s.task_id = t.id
@@ -297,7 +297,7 @@ def _entry(order: Order) -> dict:
 
 async def apply(state: Snapshot, actions: Actions, robot_id: str, conversation_id: str | None) -> dict:
     report = {"dock": state.dock, "released_tasks": [], "dispatched": [], "resumed": [], "in_flight": [],
-              "deferred": [], "flagged": [], "put_away": [], "withheld": await _withheld(state.dock)}
+              "deferred": [], "flagged": [], "put_away": [], "withheld": await withheld(state.dock)}
     for task_id in actions.cancel:
         await warehouse.cancel_task(task_id)
         report["released_tasks"].append(task_id)
@@ -345,7 +345,7 @@ async def apply(state: Snapshot, actions: Actions, robot_id: str, conversation_i
     return report
 
 
-async def _withheld(dock: str) -> list[dict]:
+async def withheld(dock: str) -> list[dict]:
     rows = await fetch_all("SELECT id, priority, status FROM orders WHERE dispatch_location = %s "
                            "AND status IN ('on_hold', 'cancelled') ORDER BY id", dock)
     return [{"order_id": r["id"], "priority": r["priority"], "status": r["status"]} for r in rows]
@@ -374,6 +374,36 @@ async def withdraw_order(order_id: int, status: str, reason: str, robot_id: str,
     return {"order_id": order_id, "status": status, "released_tasks": released}
 
 
+async def release_hold(order_id: int, reason: str) -> dict:
+    row = await fetch_one("UPDATE orders SET status = 'pending' WHERE id = %s AND status = 'on_hold' RETURNING id",
+                          order_id)
+    if not row:
+        raise WarehouseError(f"order {order_id} not found or not on hold")
+    await fetch_all("UPDATE exceptions SET status = 'resolved', resolved_at = now(), resolution = %s "
+                    "WHERE order_id = %s AND type = 'order_on_hold' AND status = 'open' RETURNING id",
+                    f"hold lifted: {reason}", order_id)
+    return {"order_id": order_id, "status": "pending"}
+
+
+async def set_dock(order_id: int, dock: str, reason: str, robot_id: str, conversation_id: str | None) -> dict:
+    if not await fetch_one("SELECT id FROM locations WHERE id = %s AND kind = 'dispatch'", dock):
+        raise WarehouseError(f"{dock} is not a dispatch area")
+    order = await fetch_one("SELECT status FROM orders WHERE id = %s", order_id)
+    if not order or order["status"] not in ("pending", "in_progress", "on_hold"):
+        raise WarehouseError(f"order {order_id} not found or no longer open")
+    tasks = await fetch_all("SELECT id, status FROM tasks WHERE order_id = %s AND status IN ('planned', 'queued', "
+                            "'running') ORDER BY id", order_id)
+    running = [t["id"] for t in tasks if t["status"] == "running"]
+    if running:
+        raise WarehouseError(f"task {running[0]} for order {order_id} is running; wait for it to finish")
+    released = await _release_open_tasks([t["id"] for t in tasks], robot_id, conversation_id)
+    await fetch_one("UPDATE orders SET dispatch_location = %s, status = CASE WHEN status = 'in_progress' THEN "
+                    "'pending' ELSE status END WHERE id = %s RETURNING id", dock, order_id)
+    await warehouse.raise_exception("dock_changed", f"Order {order_id} moved to {dock}: {reason}", "info",
+                                    order_id=order_id, status="resolved")
+    return {"order_id": order_id, "dispatch_location": dock, "released_tasks": released}
+
+
 async def set_priority(order_id: int, priority: int, reason: str) -> dict:
     if not 0 <= priority <= 3:
         raise WarehouseError("priority must be 0 (ahead of priority 1) to 3")
@@ -383,7 +413,7 @@ async def set_priority(order_id: int, priority: int, reason: str) -> dict:
         raise WarehouseError(f"order {order_id} not found or no longer open")
     await warehouse.raise_exception("priority_changed", f"Order {order_id} set to priority {priority}: {reason}",
                                     "info", order_id=order_id, status="resolved")
-    return {"order_id": order_id, "priority": priority, "next": "call plan_shift to re-allocate"}
+    return {"order_id": order_id, "priority": priority}
 
 
 async def quarantine(location_id: str, reason: str, robot_id: str, conversation_id: str | None) -> dict:
@@ -401,14 +431,15 @@ async def quarantine(location_id: str, reason: str, robot_id: str, conversation_
     released = await _release_open_tasks([t["id"] for t in tasks], robot_id, conversation_id)
     await warehouse.raise_exception("location_quarantined", f"{location_id} quarantined: {reason}", "warning")
     return {"location_id": location_id, "quarantined": True, "released_tasks": released,
-            "next": "call plan_shift to re-plan the released orders from other bins"}
+            "orders_to_refulfill": sorted({r["order_id"] for r in released if r["order_id"]})}
 
 
-async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
-    solvers = SOLVERS
+async def plan_shift(dock: str, robot_id: str, conversation_id: str | None, order_ids: list[int] | None = None,
+                     put_away: bool = True) -> dict:
+    solvers = SOLVERS if put_away else tuple(s for s in SOLVERS if s != PUT_AWAY)
     returned = []
     for _ in range(5):
-        state = await read_state(dock)
+        state = await read_state(dock, order_ids)
         actions = decide(state, solvers)
         if not actions.abandon:
             break
@@ -467,14 +498,14 @@ async def _withdraw_stale_shortages(dock: str) -> list[int]:
 
 
 async def close_shift(docks: str | list[str], robot_id: str, conversation_id: str | None, rounds: int = 20,
-                      interrupt: Interrupt = None) -> dict:
+                      interrupt: Interrupt = None, order_ids: list[int] | None = None) -> dict:
     docks = [docks] if isinstance(docks, str) else docks
     closing = {"docks": docks, "rounds": 0, "dispatched": [], "resumed": [], "flagged": [], "put_away": []}
     for _ in range(rounds):
         await _wait(interrupt=interrupt)
         if interrupt and interrupt():
             raise Interrupted
-        reports = [await plan_shift(dock, robot_id, conversation_id) for dock in docks]
+        reports = [await plan_shift(dock, robot_id, conversation_id, order_ids) for dock in docks]
         closing["rounds"] += 1
         for report in reports:
             for key in ("dispatched", "resumed", "flagged", "put_away"):

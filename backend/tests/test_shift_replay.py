@@ -5,7 +5,6 @@ from pathlib import Path
 import pytest
 
 from app import shift
-from app.config import settings
 from app.db import fetch_all, pool
 from app.sim import scenarios
 from app.sim.world import world
