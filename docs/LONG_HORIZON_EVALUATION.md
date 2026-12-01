@@ -102,16 +102,16 @@ No check improved beyond statistical noise, while runtime grew $1.7\times$ slowe
 
 Because every failure mode in Stage 1 has a single deterministic answer given current warehouse state, we consolidated priority allocation, preemption of unstarted low-priority tasks, surplus put-away, and order flagging into a unit-tested domain tool: `plan_shift`.
 
-The agent calls `plan_shift` as one tool, but inside it is split into three steps: `read_state` takes one snapshot of orders, tasks and stock; `decide` is a pure function that runs the solvers below in a fixed order and returns actions; and `apply` is the only step that writes to the database. Each solver can be switched off, and `decide` is unit-tested on hand-built snapshots without a robot or database.
+The agent calls `plan_shift` as one tool, but inside it is split into three steps: `read_state` takes one snapshot of orders, tasks and stock; `decide` is a pure function that walks the orders from highest to lowest priority, applies the solvers below to each, and returns a list of actions; and `apply` is the only step that writes to the database. Each solver can be switched off, and `decide` is unit-tested on hand-built snapshots without a robot or database.
 
-| Domain Solver | Runs In | What It Does | Failure Mode It Fixes |
-| --- | --- | --- | --- |
-| **Priority allocation** | `plan_shift` | Allocates current physical stock to orders strictly by priority (`P1` → `P3`), dispatching only orders it can fully cover. A lower-priority order waits for a SKU while any higher-priority order still has unpicked units of it, because recorded stock may turn out to be missing | Scarce stock misallocated |
-| **Preemption** | `plan_shift` | Releases an unstarted lower-priority task only when a higher-priority order needs its stock | Priority deadlock |
-| **Paused-task resolution** | `plan_shift` | Resumes a task paused on an empty bin from other stock, or cancels it, returns its picked units to a shelf, and re-plans the order | Priority deadlock |
-| **Order flagging** | `plan_shift` | Raises one `stock_shortage` or `manual_handling` exception per order it cannot ship by robot, with the reason | Unfilled / manual orders not flagged |
-| **Surplus put-away** | `plan_shift` | Moves unreserved receiving stock to a shelf bin holding the same SKU (or an empty bin) | Receiving surplus forgotten |
-| **Shift closer** | Agent loop, when the agent finishes | Waits for the robot, reruns `plan_shift` until nothing changes, puts away anything left in receiving, and withdraws shortage flags on orders that later shipped | Late-shift put-away; stale flags |
+| Domain Solver | Switch (`shift_solvers`) | Where It Runs | What It Does | Failure Mode It Fixes |
+| --- | --- | --- | --- | --- |
+| **Priority allocation** | `allocate` | `decide` | Allocates current physical stock to orders strictly by priority (`P1` → `P3`), dispatching only orders it can fully cover. A lower-priority order waits for a SKU while any higher-priority order still has unpicked units of it, because recorded stock may turn out to be missing | Scarce stock misallocated |
+| **Preemption** | `preempt` | `decide` | Releases an unstarted lower-priority task only when a higher-priority order needs its stock | Priority deadlock |
+| **Paused-task resolution** | `resolve` | `decide` | Resumes a task paused on an empty bin from other stock, or cancels it, returns its picked units to a shelf, and re-plans the order | Priority deadlock |
+| **Order flagging** | `flag` | `decide` | Raises one `stock_shortage` or `manual_handling` exception per order it cannot ship by robot, with the reason | Unfilled / manual orders not flagged |
+| **Surplus put-away** | `put_away` | `decide` | Moves unreserved receiving stock to a shelf bin holding the same SKU (or an empty bin) | Receiving surplus forgotten |
+| **Shift closer** | `agent_closeout` | `close_shift`, called by the agent loop when the agent finishes | Waits for the robot, reruns `plan_shift` until nothing changes, puts away anything left in receiving, and withdraws shortage flags on orders that later shipped | Late-shift put-away; stale flags |
 
 The agent still decides *when* to call `plan_shift`, interprets the request, and reacts to events; the solvers only make the decisions that have one correct answer.
 
