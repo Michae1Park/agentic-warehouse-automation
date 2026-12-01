@@ -154,7 +154,7 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
 async def sync_shift_plan(conversation_id: str, report: dict) -> dict:
     subgoals = [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} (P{e['priority']})",
                  "check": "order_dispatched", "order_id": e["order_id"]}
-                for key in ("dispatched", "resumed", "in_flight") for e in report[key]]
+                for key in ("dispatched", "resumed", "in_flight", "deferred") for e in report.get(key, [])]
     subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']}: {e['reason']}",
                   "check": "order_flagged", "order_id": e["order_id"]} for e in report["flagged"]]
     subgoals += [{"id": f"put-{m['sku']}", "title": f"put away {m['quantity']} {m['sku']} to {m['to']}",

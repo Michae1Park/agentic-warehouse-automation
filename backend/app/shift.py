@@ -23,6 +23,7 @@ class Order:
     unstarted: int | None = None
     unstarted_status: str | None = None
     holds: dict[str, int] = field(default_factory=dict)
+    unpicked: dict[str, int] = field(default_factory=dict)
 
 
 @dataclass
@@ -43,6 +44,7 @@ class Actions:
     resume: list[Order] = field(default_factory=list)
     keep: list[Order] = field(default_factory=list)
     short: list[tuple[Order, dict[str, int]]] = field(default_factory=list)
+    deferred: list[Order] = field(default_factory=list)
     manual: list[Order] = field(default_factory=list)
     put_away: dict[str, int] = field(default_factory=dict)
 
@@ -98,6 +100,7 @@ async def read_state(dock: str) -> Snapshot:
                 order.unstarted, order.unstarted_status, order.holds = t["id"], t["status"], reserved.get(t["id"], {})
             else:
                 order.started = t["id"]
+            order.unpicked = {sku: order.unpicked.get(sku, 0) + n for sku, n in reserved.get(t["id"], {}).items()}
         orders.append(order)
 
     put_away_rows = await fetch_all(
@@ -134,29 +137,54 @@ def decide(state: Snapshot, solvers: tuple[str, ...] = SOLVERS) -> Actions:
         for held in [o.holds for o in state.orders if o.unstarted] + list(state.put_aways.values()):
             _take({sku: -n for sku, n in held.items()}, supply)
 
+    unconfirmed: dict[int, dict[str, int]] = {}
+
+    def buffer(priority: int) -> dict[str, int]:
+        held: dict[str, int] = {}
+        for p, skus in unconfirmed.items():
+            if p < priority:
+                for sku, n in skus.items():
+                    held[sku] = held.get(sku, 0) + n
+        return held
+
+    def commit(order: Order, needs: dict[str, int]) -> None:
+        bucket = unconfirmed.setdefault(order.priority, {})
+        for sku, n in {**order.unpicked, **needs}.items():
+            bucket[sku] = bucket.get(sku, 0) + n
+
+    def fits_after_higher(needs: dict[str, int]) -> bool:
+        held = buffer(order.priority)
+        return all(supply.get(sku, 0) - held.get(sku, 0) >= n for sku, n in needs.items())
+
     for order in state.orders:
         if not order.pickable:
             actions.manual.append(order)
         elif order.started:
+            commit(order, {})
             actions.keep.append(order)
         elif order.paused:
             if RESOLVE not in solvers:
                 actions.keep.append(order)
-            elif _fits(order.needs, supply):
-                _take(order.needs, supply)
-                actions.resume.append(order)
-            else:
+            elif not _fits(order.needs, supply) or (ALLOCATE in solvers and not fits_after_higher(order.needs)):
                 actions.abandon.append(order)
+            else:
+                _take(order.needs, supply)
+                commit(order, order.needs)
+                actions.resume.append(order)
         elif order.unstarted:
             if PREEMPT not in solvers or _fits(order.holds, supply):
                 if PREEMPT in solvers:
                     _take(order.holds, supply)
+                commit(order, {})
                 (actions.queue if order.unstarted_status == "planned" else actions.keep).append(order)
             else:
                 actions.cancel.append(order.unstarted)
                 actions.short.append((order, _shortfall(order.holds, supply)))
+        elif ALLOCATE in solvers and _fits(order.needs, supply) and not fits_after_higher(order.needs):
+            actions.deferred.append(order)
         elif ALLOCATE in solvers and _fits(order.needs, supply):
             _take(order.needs, supply)
+            commit(order, order.needs)
             actions.dispatch.append(order)
         elif ALLOCATE in solvers:
             actions.short.append((order, _shortfall(order.needs, supply)))
@@ -250,7 +278,7 @@ def _entry(order: Order) -> dict:
 
 async def apply(state: Snapshot, actions: Actions, robot_id: str, conversation_id: str | None) -> dict:
     report = {"dock": state.dock, "released_tasks": [], "dispatched": [], "resumed": [], "in_flight": [],
-              "flagged": [], "put_away": []}
+              "deferred": [], "flagged": [], "put_away": []}
     for task_id in actions.cancel:
         await warehouse.cancel_task(task_id)
         report["released_tasks"].append(task_id)
@@ -269,6 +297,9 @@ async def apply(state: Snapshot, actions: Actions, robot_id: str, conversation_i
         report["in_flight"].append({**_entry(order), "task_id": order.unstarted})
     for order in actions.keep:
         report["in_flight"].append({**_entry(order), "task_id": order.started or order.unstarted or order.paused})
+    for order in actions.deferred:
+        report["deferred"].append({**_entry(order), "reason": "waits until higher-priority picks of the same stock "
+                                                               "are confirmed", "paused_task": order.paused})
     for order in actions.dispatch:
         task = await warehouse.plan_fulfillment(order.id, robot_id, state.dock, conversation_id, include_receiving=True)
         await warehouse.dispatch_task(task["task_id"])
@@ -318,7 +349,7 @@ async def allocate_preview(dock: str) -> dict:
     actions = decide(state, tuple(settings.shift_solvers))
     proposal = []
     for kind, orders in (("dispatch", actions.dispatch), ("resume", actions.resume), ("in_flight", actions.keep),
-                         ("in_flight", actions.queue), ("manual", actions.manual),
+                         ("in_flight", actions.queue), ("deferred", actions.deferred), ("manual", actions.manual),
                          ("short", [o for o, _ in actions.short]), ("return_and_replan", actions.abandon)):
         for order in orders:
             entry = {**_entry(order), "action": kind}
@@ -377,7 +408,7 @@ async def close_shift(dock: str, robot_id: str, conversation_id: str | None, rou
         closing["rounds"] += 1
         for key in ("dispatched", "resumed", "flagged", "put_away"):
             closing[key] += report[key]
-        if not (report["dispatched"] or report["resumed"] or report["put_away"]):
+        if not (report["dispatched"] or report["resumed"] or report["put_away"] or report["deferred"]):
             break
     await _wait_idle()
     closing["withdrawn_shortages"] = await _withdraw_stale_shortages(dock)

@@ -2,6 +2,7 @@ import asyncio
 
 from app import shift
 from app.db import fetch_all, fetch_one
+from app.sim.world import world
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock, task
 
@@ -197,3 +198,28 @@ async def test_close_does_not_wait_on_a_queue_blocked_by_a_paused_task(executor)
 
     assert await order_status(1) == "completed"
     assert await order_status(2) == "completed"
+
+
+async def add_bin(location_id: str, sku: str, quantity: int, hidden: bool = False) -> None:
+    await fetch_one("INSERT INTO inventory (sku, location_id, quantity) VALUES (%s, %s, %s) RETURNING id",
+                    sku, location_id, quantity)
+    world.stock[(location_id, sku)] = 0 if hidden else quantity
+
+
+async def test_paused_lower_priority_order_cannot_take_stock_a_higher_priority_order_turns_out_to_need(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    hide("A-01-1", "SKU-1001")
+    await add_order(2, 2, {"SKU-1001": 1})
+    await dispatch(2)
+    await drain(executor)
+    await add_bin("B-01-1", "SKU-1001", 1)
+    await add_bin("C-01-1", "SKU-1001", 1, hidden=True)
+    await add_order(1, 1, {"SKU-1001": 2})
+    await dispatch(1)
+    await add_bin("C-02-1", "SKU-1001", 1)
+
+    await close(executor)
+
+    assert await order_status(1) == "completed"
+    assert await order_status(2) == "pending"
+    assert "stock_shortage" in await flags(2)
