@@ -2,34 +2,16 @@
 
 Running checklist for the Agentic Warehouse Automation demo. Detailed results live in `README.md`, `docs/LONG_HORIZON_EVALUATION.md` and `eval/results/`; history is in git.
 
-## Current focus — the VLM as the semantic and reasoning layer (2026-12-01)
+## Next — Shift Disruption Benchmark (2026-12-01)
 
-Narrative for `docs/LONG_HORIZON_EVALUATION.md`: the VLM (Qwen3.8-27B) is the semantic and reasoning layer; no PDDL or classical planner. Show where it is needed, where it breaks, what improves it, and what stays a limitation.
+Back to the drawing board on evaluation: spec in `docs/BENCHMARK.md` (SD-01…SD-10). Scope: no backend, tool or mock changes; the eval harness may write to the DB + `PhysicalWorld` mid-run and add checks.
 
-**1. Moderate horizon: the VLM succeeds where a hard-coded workflow fails**
-- [x] Judgment scenarios where the deciding fact is only in natural language: `judgment_target` (dock named by description), `judgment_notes` (hold, ship-together, urgent notes plus distractors), `judgment_messages` (mid-shift manager message: cancel an order, close a bin, escalate an order)
-- [x] Tools to act on them: `hold_order`, `cancel_order`, `set_order_priority`, `quarantine_location`, `list_dispatch_areas`; mid-shift messages via `/interject`; the closer yields to them
-- [x] Scoring: the six shift checks with the scenario's correct answer applied, plus per-scenario checks and invariants (stock conserved, exact shipments, tote empty)
-- [x] Solver-only replay (`backend/tests/test_judgment_replay.py`): the hard-coded workflow fails each scenario on all 10 seeds; the rule-ified control passes everything. Fixed two closer bugs on the way (stopped with tasks queued; closed docks one at a time)
-- [x] Agent run (`full-pol-close-auto`, n = 10): `judgment_target` 10/10, `judgment_notes` 0/10 (never reads the notes)
-- [ ] `judgment_messages` on v5 (2/2 smoke trials passed on earlier code); `stress_xl` v5 rerun (stopped after 1/1)
-
-**2. Long horizon: find where it fails**
-- [x] `stress_xl` Stage 1: general agent and full harness pass 1/10; priority allocation fails 7–9/10
-- [ ] Judgment scenarios at the long-horizon setting: failure modes per scenario from step 1's traces
-
-**3. Improve the VLM**
-- [x] Task decomposition (H1 plan), persistent state and memory (H1 + H2 re-anchoring), iterative execution and feedback (H4 replanning, system events), tool use (`plan_shift`, closer), verification (H3 checks, final review, bin verification); leave-one-out ablation on `stress_xl`
-- [ ] Re-anchoring keeps manager messages after compaction (added; confirm on the late-timing seeds)
-
-**4. Keep iterating; record what still fails as a limitation**
-- [x] Thinking budget (≤128, ≤256): no gain, 1.7× slower
-- [ ] `judgment_notes`: `plan_shift` reports the notes it skipped; a policy to read notes before planning; thinking mode. Record what still fails under Limitations
-
-**5. Note only: alternatives not pursued**
-- Combining the VLM with a classical planner (PDDL/HTN) or a CP-SAT allocator could be tried; not planned
-
-**Dropped (2026-12-01):** out-of-coverage scenarios and detection (old A3, B1–B2, C2), CP-SAT replacement (old D)
+- [x] Spec: 10 cases, base checks B1–B9, per-case checks, metrics (success, violations, reliability, state consistency, efficiency)
+- [ ] Verify: mid-run writes applied between task completions (no executor race); misplaced/extra-missing stock applied before supply is computed; exhausted grasp retries land in `task_faults`, not `failed`
+- [ ] Harness: progress-triggered event scheduler (insert order, add/remove stock, interject message, insert exception)
+- [ ] Checks: B1–B9 generalized (priority after events, supply after added/removed stock), plus per-case checks
+- [ ] Run the final VLM agent × 10 cases × 10 seeds; results → `EVALUATION.md`
+- [ ] Iterate a few rounds: fix the agent where it fails, rerun; anything still failing → Limitations
 
 ## Open items
 
@@ -68,4 +50,5 @@ Narrative for `docs/LONG_HORIZON_EVALUATION.md`: the VLM (Qwen3.8-27B) is the se
 | Evals | Fulfillment under faults agent 100% vs scripted 50% / +recovery 88%; agent reasoning eval with recipes 16/20 vs 9/20 without |
 | Long-horizon harness | H1–H4 flags in `harness.py`; full harness fixes follow-through (20/20 no paused tasks, all flagged) but not priority; `plan_shift` is the ceiling row (10/10 no-LLM); system fixes → `full-pol-alloc-auto` 10/10 on `stress` |
 | Production layer | Spans in Postgres (+ optional Jaeger), tool tiers + approvals, injection defense (0/6 followed), durable outbox + resume, `harvest_cases.py` |
+| Judgment scenarios | `judgment_target`/`notes`/`messages` + tools (`hold_order`, `cancel_order`, `set_order_priority`, `quarantine_location`); hard-coded workflow fails all, agent `judgment_target` 10/10, `judgment_notes` 0/10; thinking budget no gain |
 | Tests / CI | Lint, smoke test, 17 backend invariant tests (`warehouse_test` DB required locally) |
