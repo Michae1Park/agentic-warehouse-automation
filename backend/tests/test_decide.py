@@ -83,3 +83,14 @@ def test_paused_lower_priority_task_is_released_instead_of_taking_stock_a_higher
 
     assert ids(actions.abandon) == [2]
     assert actions.resume == []
+
+
+def test_deferred_order_keeps_its_stock_from_lower_priority_orders():
+    higher = Order(1, 1, True, {"A": 2}, started=10, unpicked={"A": 2})
+    deferred = Order(2, 2, True, {"A": 3})
+    lower = Order(3, 3, True, {"A": 1})
+
+    actions = decide(state([higher, deferred, lower], {"A": 4}))
+
+    assert ids(actions.deferred) == [2, 3]
+    assert actions.dispatch == []

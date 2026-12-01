@@ -181,6 +181,7 @@ def decide(state: Snapshot, solvers: tuple[str, ...] = SOLVERS) -> Actions:
                 actions.cancel.append(order.unstarted)
                 actions.short.append((order, _shortfall(order.holds, supply)))
         elif ALLOCATE in solvers and _fits(order.needs, supply) and not fits_after_higher(order.needs):
+            _take(order.needs, supply)
             actions.deferred.append(order)
         elif ALLOCATE in solvers and _fits(order.needs, supply):
             _take(order.needs, supply)
