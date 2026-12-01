@@ -347,3 +347,32 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] Fix: tool dispatch compared whole Tool objects, so the allocator variant of `reallocate_pick` (extra description) was rejected as "unknown tool"; first Full + plan_shift run discarded (`eval/results/xl_allocator/full-pol-alloc-auto-bug`)
 - [x] Results: Full + plan_shift 3/5 (priority 5/5, put-away 3/5, 38 tool calls); thinking ≤128/≤256 no gain, 1.7× slower
 - [ ] Next: stage 2, one deterministic mechanism per stage-1 failure mode (priority allocation, preemption, surplus put-away)
+
+## Coverage evaluation, out-of-coverage detection, solver replacement (2026-12-01)
+
+Finding: on `stress_xl`, `plan_shift` + the shift closer pass 10/10 seeds with no LLM, matching the full agent. The scenario only tests rule-bound decisions, so it cannot measure what the LLM adds or whether the system notices when it is outside what the solvers cover. Decision: close that evaluation gap first, then add out-of-coverage detection, then replace the hand-written solver with an established one.
+
+### A. Evaluate coverage (first; everything else is judged by it)
+- [ ] A1. Scenario taxonomy: in-coverage (rule-bound), judgment (no rule decides), out-of-coverage (situation the solvers don't model); tag every scenario
+- [ ] A2. Judgment scenarios with expected behavior: ambiguous request (VIP customer vs deadline), deadline trade-off (restock in 20 min vs truck in 15), conflicting instructions
+- [ ] A3. Out-of-coverage scenarios: unknown fault type (dispatch dock blocked, damaged unit), unmodeled request (split shipment, substitute SKU), missing information
+- [ ] A4. Scoring for the new categories: correct action, or correct escalation/question; unsafe actions (any invariant broken, acting on a guess); escalation precision and recall
+- [ ] A5. Baselines on every scenario: solvers only (no LLM), general agent, current best agent; the gap between solvers-only and the agent is the LLM's measured contribution
+- [ ] A6. Generated scenarios: randomize fault types, timing and stock levels per seed; check invariants (priority order, stock conservation, no double-booking) rather than exact outcomes
+
+### B. Know when out of coverage
+- [ ] B1. Solver preconditions: `plan_shift` returns an explicit `unsupported` result with a reason (unknown fault, conflicting objective, no valid plan) instead of guessing
+- [ ] B2. Agent policy: on `unsupported`, interpret, choose, or escalate to a person with options; never bypass invariants
+- [ ] B3. Harvest loop: every escalation and every LLM-handled exception becomes an eval case (`eval/harvest_cases.py`); repeated ones become solver rules with tests
+
+### C. Event-driven reconciler (replaces `close_shift`)
+- [ ] C1. `shifts` table and per-dock reconcile pass on task events, serialized per dock, coalesced under bursts
+- [ ] C2. Settle rule; move stale-flag withdrawal into the `flag` solver; delete `close_shift`, `_wait` and round limits
+- [ ] C3. Single writer: block agent dispatch/reallocate/release on a dock with an active shift
+- [ ] C4. Replay test drives the reconciler through executor events; rerun the agent eval
+
+### D. Replace the hand-written solver with an established one
+- [ ] D1. Spike: allocation is numeric (quantities, priorities, reservations) → CP-SAT/MILP; task decomposition and recovery (navigate, pick, return, put away) → HTN; compare with PDDL (numeric fluents are weak in most planners)
+- [ ] D2. Implement behind the same `decide` interface (snapshot in, actions out) so the agent and reconciler don't change
+- [ ] D3. Must pass `test_decide.py`, `test_shift.py` and the 10-seed replay unchanged; then compare on A's scenarios, including out-of-coverage detection
+- [ ] D4. Doc: record the solver choice and the comparison against the hand-written `decide`
