@@ -94,9 +94,9 @@ Tested on a 20-order warehouse shift with hidden empty bins, non-pickable items,
 | General agent (no harness) | 10% (1/10) | 30% (3/10) | 101 | ~5 min |
 | General agent (full harness) | 10% (1/10) | 20% (2/10) | 171 | ~14 min |
 | Full harness + `plan_shift` solver | 60% (3/5) | 100% (5/5) | 38 | ~4 min |
-| **`plan_shift` + shift closer (`H1`, `H2`, `H5`)** | **90% (9/10)** | **90% (9/10)** | **10** | **~3 min** |
+| **Full harness + `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **17** | **~2.5 min** |
 
-* **Operational impact (`plan_shift` + shift closer):** **91%** weighted fill across fillable orders (**88%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **28k tokens / 9 s** of LLM time per shipped order.
+* **Operational impact (full harness + `plan_shift` + shift closer):** **96%** weighted fill across fillable orders (**97%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **34k tokens / 11 s** of LLM time per shipped order.
 * **Takeaway:** Harnessing and reasoning tokens alone didn't fix scarce-stock allocation; moving deterministic allocation, preemption, put-away, and shift close-out into code did.
 
 See [Long-Horizon Evaluation](docs/LONG_HORIZON_EVALUATION.md) for the full ablation, thinking-budget test, and business metrics.
