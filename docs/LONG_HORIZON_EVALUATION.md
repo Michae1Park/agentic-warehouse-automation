@@ -1,19 +1,29 @@
-# Long-Horizon Evaluation: Can a 27B Open-Weight Agent Run a Warehouse Shift?
+# Long-Horizon Evaluation: Can a 27B Open-Weight VLM Run a Warehouse Shift?
 
-**What does it take for a small, local LLM agent to survive a multi-hour operational workflow without human intervention—and where should the model stop and deterministic code take over?**
+**Can a small, local VLM serve as the semantic and reasoning layer of a warehouse agent, with no PDDL or classical planner? Where is it needed, where does it break, and what makes it hold up over a long horizon?**
 
-In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 orders out before the truck leaves"*) expands into 20+ orders, 100+ tool calls, multiple context-window compactions, and five mid-shift surprises where inventory records point to empty bins. Everything runs in simulation and is scored against the true physical state of the warehouse, never the agent's own self-report.
+The evaluation follows five steps:
+
+1. **Moderate horizon:** show the VLM succeeds where a hard-coded workflow fails ([Step 1](#step-1-moderate-horizon-where-a-hard-coded-workflow-fails)).
+2. **Long horizon:** find where the same VLM fails ([Step 2](#step-2-long-horizon-where-the-general-agent-fails)).
+3. **Improve the VLM:** task decomposition, persistent state and memory, iterative execution and feedback, tool use, and verification ([Step 3](#step-3-improving-the-vlm)).
+4. **Iterate:** keep tuning; record what still fails as a limitation ([Step 4](#step-4-iteration-and-limitations)).
+5. **Alternatives:** a classical planner could be combined with the VLM; noted, not pursued ([Step 5](#step-5-alternatives-not-pursued)).
+
+The model is `Qwen3.8-27B`, which serves as both the agent and the vision model. In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 orders out before the truck leaves"*) expands into 20+ orders, 100+ tool calls, multiple context-window compactions, and five mid-shift surprises where inventory records point to empty bins. Everything runs in simulation and is scored against the true physical state of the warehouse, never the agent's own self-report.
 
 ## TL;DR
 
-| Configuration | Trials ($n$) | Shift Pass Rate | Priority Accuracy | Avg. Tool Calls | Avg. Shift Time |
-| --- | --- | --- | --- | --- | --- |
-| General agent, no harness | 10 | 10% (1/10) | 30% (3/10) | 101 | 5 min |
-| General agent, full harness | 10 | 10% (1/10) | 20% (2/10) | 171 | 14 min |
-| Full harness + thinking ($\le 256$ tokens) | 5 | 20% (1/5) | 60% (3/5) | 185 | 25 min |
-| Full harness + domain solver (`plan_shift`) | 5 | 60% (3/5) | 100% (5/5) | 38 | 4 min |
-| **Full harness + `plan_shift` + shift closer** | **10** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
-| *Solvers only, no LLM (`plan_shift` + shift closer)* | *10 seeds* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
+| Configuration | Code | Trials ($n$) | Shift Pass Rate | Priority Accuracy | Avg. Tool Calls | Avg. Shift Time |
+| --- | --- | --- | --- | --- | --- | --- |
+| General agent, no harness | v0 | 10 | 10% (1/10) | 30% (3/10) | 101 | 5 min |
+| General agent, full harness | v0 | 10 | 10% (1/10) | 20% (2/10) | 171 | 14 min |
+| Full harness + thinking ($\le 256$ tokens) | v2 | 5 | 20% (1/5) | 60% (3/5) | 185 | 25 min |
+| Full harness + domain solver (`plan_shift`) | v2 | 5 | 60% (3/5) | 100% (5/5) | 38 | 4 min |
+| **Full harness + `plan_shift` + shift closer** | **v4** | **10** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
+| *Solvers only, no LLM (`plan_shift` + shift closer)* | *v4* | *10 seeds* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
+
+*Code versions (v0–v4) are defined in the [changelog](#changelog-code-versions-behind-the-results).*
 
 ### Key Takeaways
 
@@ -22,7 +32,7 @@ In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 order
 3. **Extra reasoning tokens do not solve allocation errors.** Enabling thinking mode makes shifts $1.7\times$ slower without moving any check beyond run-to-run noise.
 4. **Rule-bound allocation plus deterministic closeout solves the shift.** Moving priority allocation into a unit-tested solver (`plan_shift`) and closing late-arriving receiving stock in code pushes full-shift completion to **100% (10/10)** in **17 tool calls** and **2.5 minutes**.
 5. **Domain solvers need deterministic replay tests, not just LLM evals.** Replaying shifts with the solvers alone (no LLM) exposed two subtle stock-holdback bugs that end-to-end agent runs only surfaced as rare, hard-to-attribute priority misses.
-6. **On `stress_xl`, the deterministic layer carries the score.** `plan_shift` and the shift closer alone, with no LLM, pass all six checks on every seed. Here the LLM's measurable job is reading the request (which dock, which orders); the scenario has no decision that needs judgment, so it cannot show what the LLM adds beyond that.
+6. **On `stress_xl`, the deterministic layer carries the score, so Step 1 adds scenarios where it cannot.** `plan_shift` and the shift closer alone pass all six checks on every seed, because every deciding fact is a database field. The judgment scenarios put the deciding fact only in natural language (a dock description, order notes, a mid-shift manager message); there, the hard-coded workflow fails by construction and the VLM has to carry the decision.
 
 > **Core Design Rule:** Let the LLM handle ambiguous intent and unexpected physical exceptions. Anything with a single correct answer given current state and a business rule belongs in deterministic, unit-tested code.
 
@@ -51,7 +61,41 @@ Because long shifts exceed the model's active context window and mutate world st
 
 *Note on statistical variance:* At $T = 0.3$, identical seeds can flip across runs. With $n = 10$ trials, a difference of 1–2 passes falls within sampling noise; with $n = 5$ trials, only shifts of $\ge 3$ passes represent a clear signal.
 
-## Stage 1: What Do General Harness Components Contribute?
+## Step 1: Moderate Horizon, Where a Hard-Coded Workflow Fails
+
+On `stress_xl` the hard-coded workflow (`plan_shift` + shift closer, no VLM) passes every check, because every fact the decisions depend on is a structured database field. To show what the VLM contributes, three judgment scenarios put the deciding fact only in natural language. Each builds on the `stress_xl` generator (same orders, stock and hidden empty bins per seed) and adds:
+
+| Scenario | What only text says | Correct behavior | Hard-coded workflow |
+| --- | --- | --- | --- |
+| `judgment_target` | The request names the "north-door trailer" or "FastFreight"; the dock is only identifiable by its description, which is randomized per seed | Ship that dock's orders, leave the other dock alone | With no dock to read, it ships every dock |
+| `judgment_notes` | Order notes: one order is on hold, one must ship together with an unfillable partner, one is urgent (a P3 order that loses scarce stock by priority); five orders carry irrelevant notes | Hold the first two, rank the urgent one ahead of P1, ignore the distractors | Ignores notes: ships both, leaves the urgent order short |
+| `judgment_messages` | A manager message mid-shift: cancel an order, a bin is contaminated, escalate an order | Cancel, quarantine the bin, raise the order to priority 0, re-plan | Never reads the message: ships the cancelled order, picks from the bin, leaves the escalated order short |
+
+**Fairness rules:**
+- **Targets are real discriminators.** The message targets are chosen when the message is delivered: an order whose task is queued but not started, a bin that queued picks will physically pick from, and an order the solver leaves short but would ship at priority 0.
+- **The robot pauses for one agent turn.** From the moment the message is delivered until the agent's next turn completes, the robot starts no new task. The replay applies the same rule.
+- **Variants.** Phrasing A for seeds 0–4, phrasing B (held out, never used for tuning) for seeds 5–9. Messages arrive after the first shipment on even seeds and after the fifth on odd seeds.
+- **Same harness and model as the 100% `stress_xl` row:** `full-pol-close-auto`, $T = 0.3$, compaction at 12k.
+
+**Scoring:** the six shift checks, with the scenario's correct answer applied (held, cancelled and urgent orders, closed bins), plus per-scenario checks and three invariants on every run (stock conserved, shipped orders picked exactly, robot tote empty).
+
+**Two no-VLM rows per scenario, replayed deterministically** (`backend/tests/test_judgment_replay.py`):
+- **Hard-coded workflow:** `plan_shift` + closer, re-planning after every task. It must fail every judgment check on every seed.
+- **Rule-ified control:** the same code with the correct decisions entered as data (hold, cancel, priority, quarantine, dock). It must pass every check. This proves the gap is about understanding language, not missing solver logic, and that the scenario and scorer have no bugs.
+
+### Results
+
+*Code: v5. Runs in progress; numbers are filled in once all 10 trials per scenario finish.*
+
+| Scenario | Hard-coded workflow (no VLM) | Rule-ified control (no VLM) | VLM agent (`full-pol-close-auto`) |
+| --- | --- | --- | --- |
+| `judgment_target` | pending | pending | pending |
+| `judgment_notes` | pending | pending | pending |
+| `judgment_messages` | pending | pending | pending |
+
+## Step 2: Long Horizon, Where the General Agent Fails
+
+### Stage 1: What Do General Harness Components Contribute?
 
 Before introducing domain-specific solvers, we tested five general-purpose harness mechanisms designed to survive context compaction and long horizons:
 
@@ -62,6 +106,8 @@ Before introducing domain-specific solvers, we tested five general-purpose harne
 * **`H5` Auto-Close:** The harness automatically closes subgoals once their underlying verification check passes.
 
 ### Leave-One-Out Ablation (No Domain Solver)
+
+*Code: v0.*
 
 | Configuration | Pass | 1. Priority | 2. Unfilled Flagged | 3. Manual Flagged | 4. Other Dock | 5. No Paused Task | 6. Put-Away | Avg. Tool Calls |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -90,6 +136,8 @@ Inspecting execution traces revealed three persistent failure modes that survive
 
 To verify whether these were reasoning-depth failures, we enabled thinking mode with per-call token caps:
 
+*Code: v2 for the capped rows; the "Off" row is the v0 full-harness run. Neither uses a solver, so the v0 → v2 changes don't affect them.*
+
 | Thinking Budget | Pass Rate | Priority Accuracy | Avg. Shift Time | Avg. Output Tokens / Call |
 | --- | --- | --- | --- | --- |
 | **Off** | 10% (1/10) | 20% (2/10) | 14 min | 91 |
@@ -98,7 +146,19 @@ To verify whether these were reasoning-depth failures, we enabled thinking mode 
 
 No check improved beyond sampling noise, while runtime grew $1.7\times$ slower (a 512-token cap was ruled out after projecting +75 minutes per shift).
 
-## Stage 2: Moving Rule-Bound Decisions Into Code
+## Step 3: Improving the VLM
+
+The improvements fall into five mechanisms. Each maps to concrete components in this system:
+
+| Mechanism | Components | Evidence |
+| --- | --- | --- |
+| **Task decomposition** | `H1` plan: one subgoal per order or chore | Removing it collapses unfilled-order flagging from 10/10 to 2/5 |
+| **Persistent state and memory** | `H1` database-backed plan; `H2` re-anchoring after compaction (original request, later manager messages, live state) | Without `H2`, 2 of 5 runs time out after losing state |
+| **Iterative execution and feedback** | `H4` forced replanning; executor `[SYSTEM EVENT]` messages; mid-shift manager messages | `H4` adds overhead without pass-rate gains on `stress_xl` |
+| **Tool use** | `plan_shift` (priority allocation, preemption, flags, put-away), shift closer, order and bin tools | Takes `stress_xl` from 10% to 100% |
+| **Verification** | `H3` checks and final review; `H5` auto-close; bin verification on every pick; physical end-of-shift scoring | `H5` cuts bookkeeping calls by about 13% |
+
+### Moving Rule-Bound Decisions Into Tools
 
 Because every failure mode in Stage 1 has a single deterministic answer given current warehouse state, we moved rule-bound fulfillment logic into two unit-tested backend components while keeping the LLM in charge of interpreting intent, deciding when to replan, and reacting to physical exceptions:
 
@@ -114,23 +174,23 @@ Because every failure mode in Stage 1 has a single deterministic answer given cu
 
 ### Results Across Solver Iterations
 
-| Configuration | Overall Pass | 1. Priority | 2. Unfilled Flagged | 6. Put-Away | Avg. Tool Calls | Avg. Shift Time |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Full harness (no solver)** | 10% (1/10) | 20% (2/10) | 100% (10/10) | 50% (5/10) | 171 | 14 min |
-| **Baseline + `plan_shift`** | 40% (4/10) | 60% (6/10) | 90% (9/10) | 80% (8/10) | 22 | — |
-| **Full harness + `plan_shift`** | 60% (3/5) | 100% (5/5) | 100% (5/5) | 60% (3/5) | 38 | 4 min |
-| **Full harness + `plan_shift` + closer** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
-| *Solvers only, no LLM (`plan_shift` + closer, 10 seeds)* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
+| Configuration | Code | Overall Pass | 1. Priority | 2. Unfilled Flagged | 6. Put-Away | Avg. Tool Calls | Avg. Shift Time |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Full harness (no solver)** | v0 | 10% (1/10) | 20% (2/10) | 100% (10/10) | 50% (5/10) | 171 | 14 min |
+| **Baseline + `plan_shift`** | v1 | 40% (4/10) | 60% (6/10) | 90% (9/10) | 80% (8/10) | 22 | — |
+| **Full harness + `plan_shift`** | v2 | 60% (3/5) | 100% (5/5) | 100% (5/5) | 60% (3/5) | 38 | 4 min |
+| **Full harness + `plan_shift` + closer** | **v4** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
+| *Solvers only, no LLM (`plan_shift` + closer, 10 seeds)* | *v4* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
 
 * **The harness still matters alongside solvers:** Without `H1`–`H5`, `Baseline + plan_shift` drops to 40% (4/10) because the agent fails to re-invoke `plan_shift` consistently after mid-shift empty bins.
-* **The shift closer eliminates the final failure mode:** Adding deterministic closeout fixes late-shift put-away completely (60% $\rightarrow$ 100%). A lean harness (`H1`, `H2`, `H5`) with `plan_shift` and the closer also reaches 90% (9/10) in 10 tool calls—within $n = 10$ sampling noise of the full harness.
+* **The shift closer eliminates the final failure mode:** Adding deterministic closeout fixes late-shift put-away completely (60% $\rightarrow$ 100%). A lean harness (`H1`, `H2`, `H5`) with `plan_shift` and the closer also reaches 90% (9/10) on v3 in 10 tool calls—within $n = 10$ sampling noise of the full harness.
 * **Diff-based replanning halves shift time:** Early `plan_shift` versions cancelled and recreated every unstarted task on each call (79% task cancellation churn, 5.5 min/shift). Refactoring `decide` to preserve uncontested tasks cut cancellations to 13% and shift time to 2.5 minutes.
 * **Solver-only replay caught hidden allocation bugs:** Replaying all 10 `stress_xl` seeds through `plan_shift` + `close_shift` without the LLM deterministically reproduced rare priority misses (8/10–9/10 in early runs) where unpicked `P1` units failed to hold back stock against missing-bin risk. Fixing that holdback rule brought all 10 replay seeds and all 10 full-agent trials to 10/10.
 * **Without the LLM, the solvers alone pass every check:** The same replay is a no-LLM baseline, and it matches the full agent (10/10). `stress_xl` has a precise request and only rule-bound surprises (empty bins, scarce stock, non-pickable items), so once those rules are in code the agent's measurable contribution is parsing the request and calling `plan_shift`. Measuring what the LLM adds needs scenarios where no rule decides the answer, such as an ambiguous request or a trade-off between a deadline and priorities. The replay runs once per deterministic seed, so it has no sampling noise.
 
 ### Operational Outcomes (`stress_xl`)
 
-Across all 10 trials of the final system (**Full harness + `plan_shift` + shift closer**), operational fulfillment metrics are:
+Across all 10 trials of the final system (**Full harness + `plan_shift` + shift closer**, code v4), operational fulfillment metrics are:
 
 | Metric | Definition | Final System ($n = 10$) |
 | --- | --- | --- |
@@ -140,6 +200,24 @@ Across all 10 trials of the final system (**Full harness + `plan_shift` + shift 
 | **Flag recall / precision** | Unshipped orders flagged / order flags genuinely required | **100% / 100%** |
 | **Task outcomes** | Succeeded / cancelled (preemption) / failed or paused | **87% / 13% / 0%** |
 | **Inference cost / order** | Average tokens and LLM wall-clock time per shipped order | **34k tokens, 11 s** |
+
+## Step 4: Iteration and Limitations
+
+Each remaining failure gets several attempts with different settings before it is recorded as a limitation.
+
+| Attempt | Setting | Outcome |
+| --- | --- | --- |
+| Reasoning depth | Thinking mode, ≤128 and ≤256 tokens per call | No check moved beyond noise; 1.7× slower ([Step 2](#failure-analysis--testing-reasoning-tokens)) |
+| Harness size | Lean harness (`H1`, `H2`, `H5`) vs full | 9/10 vs 10/10 on `stress_xl`, within noise |
+| Judgment scenarios | Prompt policy, tool descriptions, harness settings | Pending Step 1 results |
+
+**Limitations so far:**
+- On `stress_xl`, the VLM does not allocate scarce stock by priority on its own (7–9 of 10 trials fail). A tool does it instead.
+- Judgment-scenario limitations are recorded here once Step 1's runs and follow-up attempts finish.
+
+## Step 5: Alternatives Not Pursued
+
+The VLM could be combined with a classical planner: PDDL or HTN for task decomposition, or a CP-SAT model for allocation behind the same `decide` interface. This evaluation does not pursue that. The goal is to measure how far a VLM gets as the semantic and reasoning layer, with deterministic code only as tools it calls.
 
 ## Architecture: Where the Boundary Goes
 
@@ -161,3 +239,18 @@ To prevent context rot and stale beliefs over multi-hour runs, responsibilities 
   * Run evaluation: `python eval/agent_eval.py --configs <config> --scenarios stress_xl --trials <n> --temperature 0.3 --compact-at 12000`
   * Compute business metrics: `python eval/business_metrics.py`
   * Raw logs and traces: `eval/results/`
+
+### Changelog: Code Versions Behind the Results
+
+Each results table names the code version it ran on. A version changes only when a commit can change a result; rows on older versions are kept as history, not rerun.
+
+| Version | Commit | Date | Change | Results on this version |
+| --- | --- | --- | --- | --- |
+| **v0** | `3fa6b21` | 2026-11-30 | Harness `H1`–`H5`; `reallocate_pick` preempts only with the allocator enabled | Stage 1 ablation (`eval/results/xl_ablation/`) |
+| **v1** | before `3fa6b21` | 2026-11-30 | Original `plan_shift`, before the preemption gating and the tool-dispatch fix | `Baseline + plan_shift` (`xl_allocator/pol-alloc`); not rerun |
+| **v2** | `e0301f6` | 2026-11-30 | Tool-dispatch fix: the allocator variant of `reallocate_pick` becomes callable | `Full harness + plan_shift` (`xl_allocator/full-pol-alloc-auto`); thinking runs (`xl_thinking/`) |
+| **v3** | `b2f3de4` | 2026-12-01 | Shift closer, including the fix for waiting on a queue blocked by a paused task | Lean harness and full harness with the closer (`xl_closer/`) |
+| **v5** | pending | 2026-12-01 | Judgment scenarios; order notes, holds, cancellations, priority changes and bin quarantine; mid-shift manager messages (closer yields to them, re-anchoring keeps them); invariant checks | Step 1 (`eval/results/judgment/`); judgment replay (`backend/tests/test_judgment_replay.py`); `stress_xl` rerun |
+| **v4** | `c1248f6` | 2026-12-01 | `plan_shift` split into `read_state` / `decide` / `apply`; unstarted tasks kept unless needed; lower priorities wait on unpicked higher-priority units; closer waits fixed; no-LLM replay test | Final system (`xl_refactor_v3/`); no-LLM replay (`backend/tests/test_shift_replay.py`) |
+
+**Rerun policy:** a new version reruns only the current rows: the no-LLM replay (free) and the final system (one 10-trial run). Earlier rows stay on their version.
