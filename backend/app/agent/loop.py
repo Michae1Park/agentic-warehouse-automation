@@ -10,6 +10,7 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..db import fetch_all, fetch_one
+from .. import shift
 from ..warehouse import WarehouseError
 from . import guard, harness
 from .tools import ToolContext, active_tools
@@ -237,6 +238,8 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         await add(assistant)
 
         if not choice.tool_calls:
+            if settings.agent_closeout:
+                await _close_shifts(ctx, tracer)
             review = await harness.final_review(conversation_id)
             if not review:
                 return assistant["content"], "completed"
@@ -268,6 +271,17 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             await add({"role": "user", "content": injection})
 
     return "I could not complete this request within the step limit.", "step_limit"
+
+
+async def _close_shifts(ctx: ToolContext, tracer: Tracer) -> None:
+    rows = await fetch_all("SELECT DISTINCT detail FROM agent_harness_events WHERE conversation_id = %s AND kind = 'shift'",
+                           ctx.conversation_id)
+    for row in rows:
+        report = await shift.close_shift(row["detail"], ctx.robot_id, ctx.conversation_id)
+        await tracer.event("harness", "close_shift", **report)
+    plan = await harness.active_plan(ctx.conversation_id) if rows and harness.on(harness.AUTOCLOSE) else None
+    if plan:
+        await harness.auto_close(plan["id"])
 
 
 async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, name: str, raw: str) -> dict:

@@ -292,3 +292,36 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
     if gone:
         report["already_placed_at_dispatch"] = gone
     return report
+
+
+async def _wait_idle(timeout_s: float = 900) -> None:
+    deadline = asyncio.get_running_loop().time() + timeout_s
+    while asyncio.get_running_loop().time() < deadline:
+        if not await fetch_one("SELECT id FROM tasks WHERE status IN ('queued', 'running') LIMIT 1"):
+            return
+        await asyncio.sleep(0.5)
+    raise WarehouseError("tasks did not finish before closing the shift")
+
+
+async def _withdraw_stale_shortages(dock: str) -> list[int]:
+    rows = await fetch_all(
+        """UPDATE exceptions e SET status = 'resolved', resolved_at = now(),
+                  resolution = 'order shipped after the shortage was raised'
+           FROM orders o WHERE o.id = e.order_id AND o.dispatch_location = %s AND o.status = 'completed'
+             AND e.type = 'stock_shortage' AND e.status = 'open' RETURNING e.order_id""", dock)
+    return sorted({r["order_id"] for r in rows})
+
+
+async def close_shift(dock: str, robot_id: str, conversation_id: str | None, rounds: int = 5) -> dict:
+    closing = {"dock": dock, "rounds": 0, "dispatched": [], "resumed": [], "flagged": [], "put_away": []}
+    for _ in range(rounds):
+        await _wait_idle()
+        report = await plan_shift(dock, robot_id, conversation_id)
+        closing["rounds"] += 1
+        for key in ("dispatched", "resumed", "flagged", "put_away"):
+            closing[key] += report[key]
+        if not (report["dispatched"] or report["resumed"] or report["put_away"]):
+            break
+    await _wait_idle()
+    closing["withdrawn_shortages"] = await _withdraw_stale_shortages(dock)
+    return closing

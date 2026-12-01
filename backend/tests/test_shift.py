@@ -129,3 +129,55 @@ async def test_replan_returns_picked_units_of_an_unfillable_paused_order(executo
     shelf = await fetch_one("SELECT quantity FROM inventory WHERE location_id = 'A-01-1' AND sku = 'SKU-1001'")
     assert shelf["quantity"] == 1
     assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
+
+
+async def close(executor) -> dict:
+    running = asyncio.create_task(executor.run_forever())
+    try:
+        return await asyncio.wait_for(shift.close_shift("DISPATCH-1", ROBOT, CONVERSATION), timeout=60)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_close_ships_orders_the_agent_never_started(executor):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await add_order(1, 1, {"SKU-1001": 1})
+
+    report = await close(executor)
+
+    assert [d["order_id"] for d in report["dispatched"]] == [1]
+    assert await order_status(1) == "completed"
+
+
+async def test_close_puts_away_receiving_left_after_the_agent_stopped(executor):
+    await set_stock("SKU-1002", {"A-02-1": 1, "STAGING-1": 2})
+
+    await close(executor)
+
+    receiving = await fetch_one("SELECT quantity FROM inventory WHERE location_id = 'STAGING-1' AND sku = 'SKU-1002'")
+    assert receiving["quantity"] == 0
+
+
+async def test_close_withdraws_shortage_flags_on_shipped_orders(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(1, 1, {"SKU-1001": 1})
+    await shift._flag(1, "stock_shortage", "Order 1 short")
+
+    report = await close(executor)
+
+    assert await order_status(1) == "completed"
+    assert report["withdrawn_shortages"] == [1]
+    assert await fetch_all("SELECT id FROM exceptions WHERE order_id = 1 AND status = 'open'") == []
+
+
+async def test_close_is_idempotent(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(2, 2, {"SKU-1001": 1})
+
+    await close(executor)
+    second = await close(executor)
+
+    assert second["dispatched"] == [] and second["put_away"] == []
+    assert await flags(2) == ["stock_shortage"]

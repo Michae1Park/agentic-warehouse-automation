@@ -73,6 +73,7 @@ async def plan_fulfillment(ctx: ToolContext, order_id: int, dispatch_location: s
 
 async def plan_shift(ctx: ToolContext, dispatch_location: str):
     report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id)
+    await harness.log_event(ctx.conversation_id, "shift", dispatch_location)
     if harness.on(harness.PLAN):
         report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
     return report

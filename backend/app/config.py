@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     agent_policies: bool = False
     agent_allocator: bool = False
     agent_preview: bool = False
+    agent_closeout: bool = False
     agent_temperature: float = 0.2
     agent_harness: set[str] = set()
     llm_context_tokens: int = 32768
