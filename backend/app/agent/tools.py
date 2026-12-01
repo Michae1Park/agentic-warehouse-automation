@@ -1,12 +1,14 @@
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import asyncio
 import time
 
-from .. import warehouse
+from .. import shift, warehouse
+from ..config import settings
 from ..db import fetch_all, fetch_one
+from . import harness
 
 
 @dataclass
@@ -69,6 +71,22 @@ async def plan_fulfillment(ctx: ToolContext, order_id: int, dispatch_location: s
                                             include_receiving)
 
 
+async def plan_shift(ctx: ToolContext, dispatch_location: str):
+    report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id)
+    await harness.log_event(ctx.conversation_id, "shift", dispatch_location)
+    if harness.on(harness.PLAN):
+        report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
+    return report
+
+
+async def allocate_preview(ctx: ToolContext, dispatch_location: str):
+    return await shift.allocate_preview(dispatch_location)
+
+
+async def release_task(ctx: ToolContext, task_id: int):
+    return await shift.release_task(task_id, ctx.robot_id, ctx.conversation_id)
+
+
 async def dispatch_task(ctx: ToolContext, task_id: int):
     return await warehouse.dispatch_task(task_id)
 
@@ -88,13 +106,21 @@ async def get_task_status(ctx: ToolContext, task_id: int):
 async def wait_for_task(ctx: ToolContext, task_id: int, timeout_s: int = 300):
     deadline = time.monotonic() + min(timeout_s, 600)
     while time.monotonic() < deadline:
-        task = await fetch_one("SELECT id, kind, status, error FROM tasks WHERE id = %s", task_id)
+        task = await fetch_one("SELECT id, kind, status, error, robot_id FROM tasks WHERE id = %s", task_id)
         if not task:
             return {"error": f"task {task_id} not found"}
+        robot_id = task.pop("robot_id")
+        if task["status"] == "planned" and task["error"]:
+            return {**task, "status": "paused"}
         if task["status"] == "planned":
-            return {"error": f"task {task_id} has not been dispatched; call dispatch_task first"}
+            return {**task, "note": "not dispatched yet"}
         if task["status"] in ("succeeded", "failed", "cancelled"):
             return task
+        blocker = await fetch_one(
+            """SELECT id, error FROM tasks WHERE robot_id = %s AND status = 'planned'
+                 AND error LIKE 'item_not_found%%' AND id < %s ORDER BY id LIMIT 1""", robot_id, task_id)
+        if task["status"] == "queued" and blocker:
+            return {**task, "blocked_by_paused_task": blocker["id"], "paused_reason": blocker["error"]}
         await asyncio.sleep(0.5)
     return {"id": task_id, "status": "still_running", "note": "timed out waiting"}
 
@@ -104,7 +130,7 @@ async def clear_blocker(ctx: ToolContext, task_id: int):
 
 
 async def reallocate_pick(ctx: ToolContext, task_id: int, include_receiving: bool = False):
-    return await warehouse.reallocate_pick(task_id, include_receiving)
+    return await warehouse.reallocate_pick(task_id, include_receiving, preempt=settings.agent_allocator)
 
 
 async def cancel_task(ctx: ToolContext, task_id: int):
@@ -184,8 +210,9 @@ TOOLS = [
     Tool("get_robot_status", "Get the picking robot's status, position, battery and tote contents.",
          _params(), get_robot_status),
     Tool("plan_fulfillment",
-         "Reserve inventory for a pending order and create a pick task with an optimized route. "
-         "Fails with a reason if stock is insufficient. Does not move the robot.",
+         "Reserve inventory for a pending order and create a pick task with an optimized route; send it with "
+         "dispatch_task. Fails with a reason if stock is insufficient; if the shortfall is waiting in receiving, plan "
+         "again with include_receiving=true to cross-dock it. Does not move the robot.",
          _params({"order_id": ORDER_ID, "dispatch_location": {
              "type": "string", "description": "Dispatch area, e.g. DISPATCH-1. Defaults to the order's assigned area."},
              "include_receiving": {"type": "boolean", "description":
@@ -201,12 +228,15 @@ TOOLS = [
          "Give explicit location_ids or an aisle; with neither, all storage bins are counted.",
          _params({"location_ids": {"type": "array", "items": {"type": "string"}}, "aisle": {"type": "string"}}),
          inspect_inventory),
-    Tool("relocate_stock", "Plan a task moving units of a SKU from one storage location to another.",
+    Tool("relocate_stock",
+         "Plan a task moving units of a SKU from one storage location to another, e.g. misplaced stock found by a "
+         "cycle count back to the bin where it is recorded short.",
          _params({"sku": PRODUCT, "from_location": LOCATION, "to_location": LOCATION, "quantity": {"type": "integer"}},
                  ["sku", "from_location", "to_location", "quantity"]),
          relocate_stock),
     Tool("replenish_stock",
-         "Plan a replenishment task moving received stock from the staging/receiving area to a storage bin.",
+         "Plan a replenishment task moving received stock from the staging/receiving area to a storage bin. Use it to "
+         "put away receiving units no order needs, into a bin that already holds the SKU.",
          _params({"sku": PRODUCT, "to_location": LOCATION, "quantity": {"type": "integer"},
                   "from_location": {"type": "string", "description": "Defaults to STAGING-1 (receiving)"}},
                  ["sku", "to_location", "quantity"]),
@@ -230,6 +260,12 @@ TOOLS = [
          "the new picks. Then call dispatch_task to resume. Fails if no other stock covers the gap.",
          _params({"task_id": TASK_ID, "include_receiving": {"type": "boolean"}}, ["task_id"]),
          reallocate_pick),
+    Tool("release_task",
+         "Cancel a planned or queued task (e.g. one paused on missing stock that you are abandoning) and, if it already "
+         "picked units, create and dispatch a return task that stows them back on shelves; the order's picked "
+         "quantities are reset so its stock can be reallocated. Call wait_for_task on the return task before "
+         "reallocating that stock.",
+         _params({"task_id": TASK_ID}, ["task_id"]), release_task),
     Tool("cancel_task", "Cancel a planned or queued task and release its inventory reservations.",
          _params({"task_id": TASK_ID}, ["task_id"]), cancel_task),
     Tool("list_exceptions", "List operational exceptions.",
@@ -240,4 +276,40 @@ TOOLS = [
          report_exception),
 ]
 
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS}
+SHIFT_TOOL = Tool(
+    "plan_shift",
+    "Allocate stock across every open order for a dispatch area by priority (1 first) and act on it: dispatch each "
+    "order that can be filled (cross-docking from receiving where needed), resume tasks paused on missing stock, "
+    "free stock queued for lower-priority orders when a higher-priority one needs it, flag orders that cannot be "
+    "filled or need manual handling, and put away receiving units no order needs. Idempotent: call it again after "
+    "any stock change (an empty bin, a failed pick) instead of fixing orders one by one.",
+    _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
+            ["dispatch_location"]),
+    plan_shift,
+)
+PREVIEW_TOOL = Tool(
+    "allocate_preview",
+    "Read-only. Compute a priority allocation (1 first) of current stock (shelves and receiving) across every open "
+    "order for a dispatch area, as if unstarted tasks were cancelled. Per order it proposes dispatch, resume (a task "
+    "paused on missing stock), in_flight, manual (non-robot-pickable item) or short (with the missing units and, for "
+    "a paused task, the units it already picked). Also lists unstarted tasks, stock left after allocation and "
+    "receiving surplus. It changes nothing: you decide and act with the other tools. Call it before acting on a "
+    "dispatch area's orders and again after any stock change.",
+    _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
+            ["dispatch_location"]),
+    allocate_preview,
+)
+PLAN_TOOLS = harness.plan_tools(Tool, _params)
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL]}
+
+
+PREEMPT_NOTE = (" If the gap is held by unstarted lower-priority orders or receiving put-aways, those tasks are "
+                "cancelled to free it and listed in preempted_lower_priority; their orders are pending again.")
+
+
+def active_tools() -> list[Tool]:
+    tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else []) + ([PREVIEW_TOOL] if settings.agent_preview else [])
+    if settings.agent_allocator:
+        tools = [replace(t, description=t.description + PREEMPT_NOTE) if t.name == "reallocate_pick" else t
+                 for t in tools]
+    return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools

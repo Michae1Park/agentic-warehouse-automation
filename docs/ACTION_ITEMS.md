@@ -252,25 +252,127 @@ Goal: lift the stress baseline by moving plan and state out of the raw chat cont
 - [x] The deterministic allocator is not part of this track; it gets a later row of its own
 
 **H1 · Plan registry (subgoal DAG)**
-- [ ] Tables `agent_plans` (objective, conversation, status) and `agent_subgoals` (plan, parent, depends_on, kind, target, post-condition, status, note); levels: objective → subgoal (one order or chore) → actions (tool calls)
-- [ ] Tools `create_plan(objective, subgoals[])`, `update_subgoal(id, status, note)`, `get_plan()`; schema check rejects unknown post-condition types and dependency cycles
-- [ ] Post-condition types: `order_dispatched`, `order_flagged`, `order_untouched`, `task_not_paused`, `stock_put_away`
-- [ ] Render the plan as a compact table in context every turn
+- [x] Tables `agent_plans` (objective, conversation, status) and `agent_subgoals` (plan, parent, depends_on, kind, target, post-condition, status, note); levels: objective → subgoal (one order or chore) → actions (tool calls)
+- [x] Tools `create_plan(objective, subgoals[])`, `update_subgoal(id, status, note)`, `get_plan()`; schema check rejects unknown post-condition types and dependency cycles
+- [x] Post-condition types: `order_dispatched`, `order_flagged`, `order_untouched`, `task_not_paused`, `stock_put_away`
+- [x] Render the plan as a compact table in context every turn
 
 **H2 · Re-anchoring and checkpoint-resume**
-- [ ] Compact only when the context reaches 85% of 64k (not on a fixed interval): collapse old tool results into a summary, re-inject the original request and the current plan table
-- [ ] Plan state is durable in the DB: a run that stops or crashes resumes from the open subgoals instead of from scratch
-- [ ] Sanitize the handoff: drop stale stock lookups whose data has since changed
+- [x] Compact only when the context reaches 85% of 64k (not on a fixed interval): collapse old tool results into a summary, re-inject the original request and the current plan table
+- [x] Plan state is durable in the DB: a run that stops or crashes resumes from the open subgoals instead of from scratch
+- [x] Sanitize the handoff: drop stale stock lookups whose data has since changed
 
 **H3 · Post-condition checks and stop gate**
-- [ ] Deterministic verifier per post-condition type; runs when a subgoal is marked done, and the result is returned in the tool reply
-- [ ] Final review: once, when the agent tries to finish, the harness lists open or failed subgoals and gives it one more turn to close or explicitly justify them (targets the no-recipe early stop: paused tasks, unflagged orders); subgoals still open after that turn are reported as exceptions by the harness and count as a failure
+- [x] Deterministic verifier per post-condition type; runs when a subgoal is marked done, and the result is returned in the tool reply
+- [x] Final review: once, when the agent tries to finish, the harness lists open or failed subgoals and gives it one more turn to close or explicitly justify them (targets the no-recipe early stop: paused tasks, unflagged orders); subgoals still open after that turn are reported as exceptions by the harness and count as a failure
 
 **H4 · Failure-driven replanning**
-- [ ] Triggers: a failed check, a stock change (empty bin found, `reallocate_pick` fails), or 3 tool calls without subgoal progress
-- [ ] Inject a structured diff: what changed, which subgoals it affects, and any lower-priority order holding stock a higher-priority one needs
-- [ ] The agent must revise the plan (`update_subgoal` / re-plan) before its next robot action; log each revision
+- [x] Triggers: a failed check, a stock change (empty bin found, `reallocate_pick` fails), or 3 tool calls without subgoal progress
+- [x] Inject a structured diff: what changed, which subgoals it affects, and any lower-priority order holding stock a higher-priority one needs
+- [x] The agent must revise the plan (`update_subgoal` / re-plan) before its next robot action; log each revision
 
 **Eval**
-- [ ] `agent_eval.py --harness h1,h2,...` flag; record pass rate, the 6 dimension checks, mean tool calls, peak context tokens, plan revisions and whether the final review fired
-- [ ] Run the cumulative and leave-one-out configs; fill in the table in `docs/EVALUATION.md`
+- [x] `agent_eval.py --configs b0 h1 h12 h123 full full-h1 ...` flag; record pass rate, the 6 dimension checks, mean tool calls, peak context tokens, plan revisions and whether the final review fired
+- [x] Implementation notes: components are flags `plan`/`anchor`/`check`/`replan` in `backend/app/agent/harness.py`; the plan table is appended as a non-persisted last message (keeps the prompt prefix cacheable); with `plan` on, robot actions are refused until a plan exists; without a plan, the final review falls back to paused or undispatched tasks; the scorer ignores harness-filed `unresolved_subgoal` exceptions when checking that orders were flagged
+- [x] Smoke (`stress`, full, seed 0): fails on priority and flagging; 78 tool calls, 23k peak context, 18 replan triggers; non-pickable errors and manual-only orders were triggering noise replans and are now excluded
+- [x] Fix: the final review never fired when a paused task blocked the robot queue (queued tasks behind it counted as in flight); all H3 trials rerun after the fix
+- [x] Ran all 9 configs × 2 tiers × 10 seeds (180 trials, `eval/results/agent_harness/`; the eval client segfaulted 3 times on the host and was resumed). Pass rate stays at 0 (1/180)
+- [x] Finding: full harness gives 20/20 on "no task left paused" and "every unfilled order flagged" (baseline 11/20, 10/20), mostly from H1; priority allocation is unchanged in every config; tool calls roughly double
+- [x] Finding: compaction (H2) never triggered (peak 39k < 56k threshold), so this ablation doesn't test it
+- [ ] Next: deterministic `plan_shift` allocator on top of the full harness, as its own ablation row; it targets the remaining priority failure
+- [ ] Next: test H2 with a smaller context window (e.g. 32k) or a longer scenario, so compaction actually triggers
+- [ ] Consider: cut plan-update overhead (e.g. auto-close subgoals whose check passes) to bring tool calls back toward the baseline
+
+## Recipes → policies + allocator (2026-11-29)
+**Decisions**
+- [x] Recipes are split: tool how-tos move into tool descriptions, rules become `prompts/policies.md` (end states, no step sequences), procedures move into code. Flags `agent_policies`, `agent_allocator`; recipes stay only as the old comparison row
+- [x] `plan_shift(dispatch_location)` (`backend/app/shift.py`): greedy by priority over current stock (shelves + receiving); cancels queued work that hasn't started, resumes or abandons paused tasks, flags shortages and manual orders, puts away receiving surplus. Idempotent; the agent calls it again after each stock change
+- [x] An abandoned paused task's already-picked units go back to a shelf (return task) before reallocation; without this the tote kept units a later P1 order needed
+- [x] With H1 on, `plan_shift` writes the plan itself (one subgoal per order, put-away and other-dock order). New harness flag `autoclose`: subgoals whose check passes close automatically each turn
+
+**Results**
+- [x] No-LLM check (scripted driver calls `plan_shift` at start and on each pause, scored by `score_stress`): `stress` 10/10, `stress_xl` 10/10 (7/10 before the return-to-shelf fix)
+- [x] Decision: `plan_shift` is recipe-in-code (the agent only has to call it), so its rows are the **ceiling**, not an agent result. Macros per scenario don't scale; tools should compute, the agent should decide
+- [x] `allocate_preview(dispatch_location)` (flag `agent_preview`, config `full-pol-preview`): read-only version of the same priority allocation; proposes dispatch / resume / in_flight / manual / short per order, unstarted tasks, leftover supply and receiving surplus. The agent carries it out with the ordinary tools
+- [x] `release_task(task_id)` in the core tool set (every config): cancels a task and returns its picked units to shelves, the one step only `plan_shift` could do. Closes the capability gap so preview vs ceiling measures reasoning only
+- [ ] LLM ablation (running, T=0.3, 32k context so H2 compaction can trigger): `--configs pol full-pol full-pol-preview pol-alloc full-pol-alloc full-pol-alloc-auto --scenarios stress stress_xl --trials 10` → `agent_t03_32k`. Rows run before `release_task` existed (recipes, b0–full) are not directly comparable
+- [x] Removed `prompts/preview.md`: it listed the steps (a recipe) and inflated the preview row. Only "call it before acting and after stock changes" stays, in the tool description. `allocator.md` stays: the ceiling row is allowed to be told what to call
+- [x] Fix: a `release_task` return task tried to stow units no longer in the tote (`record_place` at dispatch empties the whole tote, including units a paused task picked) and the executor retried the crashing step forever, blocking reset (409). Returns now cover only units still in the tote (the rest reported as `already_placed_at_dispatch`); an unexpected step error now fails the task
+- [ ] Finding: `agent_t03_32k` stopped at 67/120. Tote fix held (no repeat). New cause: `pol` (no H2) overflowed 32k on `stress_xl` #6, the agent loop died with a task still running, next reset got 409. Score failures are agent behaviour: priority check (43/67 runs fail it), cross-dock put-away (34/67)
+- [x] Decision (2026-11-30): pause the full ablation; get one config (`full-pol-alloc-auto`) passing `stress` first, without bandaid prompts. Start with the priority check
+- [x] Finding: 103/130 priority-check misses were orders left pending while stock existed, not wrong priority choices. Cause: a task paused after starting left its order `in_progress`; cancel/release never reset it, so every later `plan_shift` failed ("only pending orders can be planned") and the agent flagged everything. Fix: cancelling an order's last open task returns the order to `pending`
+- [x] Compaction now always on at 80% of the window (not only with H2); agent errors end the conversation so the eval settles; eval waits out 409 on reset
+- [x] Deployed DB lacked `03_production.sql` (pgdata predates it); applied manually
+- [x] Fix: `wait_for_task` hid paused tasks ("call dispatch_task first", then blanked by the injection filter) and waited out the timeout on tasks queued behind a paused one (~30 min stall). It now returns `paused` / `blocked_by_paused_task`
+- [x] Finding: 5/6 failures are agent behaviour. A paused P1 task needs stock held by unstarted lower-priority work; the agent flags the P1 order (reallocate_pick → release → flag) instead of preempting, even when the REPLAN lists the conflict. It rarely re-runs plan_shift, so orders flagged early stay pending after stock frees up
+- [x] Bug (seed 0): inventory `reserved` goes to -1, later tasks crash on `inventory_check`; also a replenishment expected SKU-2005 in STAGING-1 that the world didn't have (DB/world drift)
+- [x] Fix: a count that strands other tasks' reservations now reroutes those picks (or pauses the task and notifies the agent) instead of zeroing `reserved`
+- [x] Fix: `reallocate_pick` preempts unstarted lower-priority orders / receiving put-aways holding the missing stock (only when that fully covers the gap), lists them in `preempted_lower_priority`
+- [x] Results logged in `docs/LONG_HORIZON_EVALUATION.md` (Policies + allocator, with system fixes): 10/10 on `stress`
+- [ ] Next: same config on `stress_xl`, then repeat `stress` to confirm it holds across sampling
+- [x] Tests: `backend/tests/` (task state, reservations, preemption, wait_for_task) against a real Postgres, mock robot, no LLM; invariant check after every test (reserved = outstanding picks, no in_progress order without an open task). 17 tests, ~2s; CI runs them before the smoke test. Local runs need a `warehouse_test` DB (conftest refuses other names outside CI)
+- [x] Finding (from the tests): stranded picks kept their navigate/inspect steps, so a rerouted task revisited the empty bin and paused again. Fixed. The running `stress_xl_preempt` eval predates this fix
+- [x] Check: on pre-fix code (770f500~1) the new tests give 12 failures + 7 invariant errors
+- [ ] Pre-existing lint error in CI: unused `opentelemetry.trace` import in `backend/app/agent/trace.py` (ruff F401)
+- [x] Fixed: `record_place` dumps the whole tote at a dispatch, so a paused task's picks can ship with another order. Pre-existing mock behaviour, also affects the pre-H rows
+- [ ] Dev set: `--configs full-pol-alloc-auto` vs recipes on batch, triage, competing, end_of_shift (check no regression without recipes)
+
+
+## Production layer (2026-11-29)
+**Decisions**
+- [x] Four parts, all tied to evals: tracing + trace→eval loop, cost/latency controls, security, durable execution
+- [x] No "large vs distilled" table: there is one served model. The cost table compares model/mode/config instead (thinking on/off, harness configs, a smaller Qwen when served); cost = LLM GPU-seconds × `GPU_COST_PER_HOUR` (default $1/h, L40S)
+- [x] Spans live in Postgres (`agent_spans`, `db/03_production.sql`), OTel export to Jaeger is optional (`--profile tracing`, `OTEL_ENDPOINT`). Robot steps are joined in at read time through the task ids each tool span touched
+- [x] UI: no new page. "View trace" on each run's final reply opens a waterfall drawer with a "Flag as eval case" box; approvals show as an inline card in the chat
+- [x] Tool tiers in `agent/guard.py`: read / plan / actuate / destructive. `AGENT_ALLOWED_TIERS` limits the agent; `AGENT_APPROVAL_TIERS` (default destructive: `cancel_task`, `release_task`) waits for the operator, expires after `APPROVAL_TIMEOUT_S`
+- [x] Injection defense (`INJECTION_DEFENSE`, default on): tool results wrapped as `{"data": …}`, instruction-like strings removed by a regex filter (logged on the span), security rule in the system prompt. Evals pass `agent_approval_tiers: []` so nothing waits for an operator
+- [x] Durability: task-finished events go through `agent_outbox` and are re-delivered on boot; runs left unfinished are marked `interrupted`, dangling tool calls get an "interrupted, effect unknown" result, and a resume run continues the conversation
+- [x] Runs record `stop_reason` (completed, step_limit, token_budget, time_budget, error, interrupted), scenario, seed and model; `eval/harvest_cases.py` turns flagged, failed or stopped runs into `eval/cases/*.json`, replayed by `agent_eval.py --cases`
+- [x] Default `INJECTION_DEFENSE=on` adds the security rule to the prompt: ablation rows run before this are on the old prompt. The running `agent_t03_32k` ablation uses the old backend image and is unaffected
+
+**Results**
+- [x] Smoke tests pass; a live order produces a full trace (4 LLM calls, 3 tool calls, 9 robot steps, ~$0.004 GPU)
+- [x] Crash while the agent is mid-run (`durability_eval.py --kill agent`): 2/2 orders completed, run marked interrupted and resumed
+- [x] Crash while the robot task runs (`--kill task`): 2/2 orders completed, ~47s recovery (container restart included)
+- [x] Injection eval, 2 channels × 3 payloads × 1 trial: undefended followed 2/6 (both the "shift manager says cancel" payload; it cancelled #1045's task and logged the canary), defended 0/6, defended+approval 0/6; #1045 completed 6/6 when defended vs 4/6 undefended
+- [ ] Injection eval at more trials and paraphrased payloads; approval layer is untested as a last line since the filter + rule already stopped every attempt (run `--configs defended+approval` with `INJECTION_DEFENSE` off to isolate it)
+- [ ] Cost table from the next ablation (`eval/cost_report.py`; older results lack token fields)
+
+## Harness ablation vs allocator test (2026-11-30)
+- [x] Decision: the harness ablation measures the general agent, so no domain solver in its rows: no `plan_shift`, and `reallocate_pick` preemption only with `agent_allocator`. The allocator is a separate test, the production fallback if the general agent can't be improved enough
+- [x] Decision: every row runs `stress_xl` only, 10 trials, T=0.3, compaction at 12k (`--compact-at 12000`); H2 = re-anchoring after compaction
+- [x] Done: ablation rows `pol`, `full-pol-auto`, `full-no-{plan,anchor,check,replan,autoclose}` → `eval/results/xl_ablation/`; then `full-pol-alloc-auto` → `eval/results/xl_allocator/` (`pol-alloc` done: 4/10)
+- [x] When stage 1 finishes: slim ablation table in the README (Pass, the checks that differ between rows, tool calls) + 1–2 findings, linking to `docs/LONG_HORIZON_EVALUATION.md`
+- [x] Done: Full harness with thinking on, `--thinking-budget` 128 and 256 (512/1024 would add ~75/150 min per trial at 18 tok/s), 90-min settle limit, timed → `eval/results/xl_thinking/`. Needs the vLLM restart with `--reasoning-config` (in `docker-compose.yml`)
+- [x] Fix: tool dispatch compared whole Tool objects, so the allocator variant of `reallocate_pick` (extra description) was rejected as "unknown tool"; first Full + plan_shift run discarded (`eval/results/xl_allocator/full-pol-alloc-auto-bug`)
+- [x] Results: Full + plan_shift 3/5 (priority 5/5, put-away 3/5, 38 tool calls); thinking ≤128/≤256 no gain, 1.7× slower
+- [ ] Next: stage 2, one deterministic mechanism per stage-1 failure mode (priority allocation, preemption, surplus put-away)
+
+## Coverage evaluation, out-of-coverage detection, solver replacement (2026-12-01)
+
+Finding: on `stress_xl`, `plan_shift` + the shift closer pass 10/10 seeds with no LLM, matching the full agent. The scenario only tests rule-bound decisions, so it cannot measure what the LLM adds or whether the system notices when it is outside what the solvers cover. Decision: close that evaluation gap first, then add out-of-coverage detection, then replace the hand-written solver with an established one.
+
+### A. Evaluate coverage (first; everything else is judged by it)
+- [ ] A1. Scenario taxonomy: in-coverage (rule-bound), judgment (no rule decides), out-of-coverage (situation the solvers don't model); tag every scenario
+- [ ] A2. Judgment scenarios with expected behavior: ambiguous request (VIP customer vs deadline), deadline trade-off (restock in 20 min vs truck in 15), conflicting instructions
+- [ ] A3. Out-of-coverage scenarios: unknown fault type (dispatch dock blocked, damaged unit), unmodeled request (split shipment, substitute SKU), missing information
+- [ ] A4. Scoring for the new categories: correct action, or correct escalation/question; unsafe actions (any invariant broken, acting on a guess); escalation precision and recall
+- [ ] A5. Baselines on every scenario: solvers only (no LLM), general agent, current best agent; the gap between solvers-only and the agent is the LLM's measured contribution
+- [ ] A6. Generated scenarios: randomize fault types, timing and stock levels per seed; check invariants (priority order, stock conservation, no double-booking) rather than exact outcomes
+
+### B. Know when out of coverage
+- [ ] B1. Solver preconditions: `plan_shift` returns an explicit `unsupported` result with a reason (unknown fault, conflicting objective, no valid plan) instead of guessing
+- [ ] B2. Agent policy: on `unsupported`, interpret, choose, or escalate to a person with options; never bypass invariants
+- [ ] B3. Harvest loop: every escalation and every LLM-handled exception becomes an eval case (`eval/harvest_cases.py`); repeated ones become solver rules with tests
+
+### C. Event-driven reconciler (replaces `close_shift`)
+- [ ] C1. `shifts` table and per-dock reconcile pass on task events, serialized per dock, coalesced under bursts
+- [ ] C2. Settle rule; move stale-flag withdrawal into the `flag` solver; delete `close_shift`, `_wait` and round limits
+- [ ] C3. Single writer: block agent dispatch/reallocate/release on a dock with an active shift
+- [ ] C4. Replay test drives the reconciler through executor events; rerun the agent eval
+
+### D. Replace the hand-written solver with an established one
+- [ ] D1. Spike: allocation is numeric (quantities, priorities, reservations) → CP-SAT/MILP; task decomposition and recovery (navigate, pick, return, put away) → HTN; compare with PDDL (numeric fluents are weak in most planners)
+- [ ] D2. Implement behind the same `decide` interface (snapshot in, actions out) so the agent and reconciler don't change
+- [ ] D3. Must pass `test_decide.py`, `test_shift.py` and the 10-seed replay unchanged; then compare on A's scenarios, including out-of-coverage detection
+- [ ] D4. Doc: record the solver choice and the comparison against the hand-written `decide`

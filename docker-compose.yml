@@ -29,6 +29,7 @@ services:
       --enable-auto-tool-choice
       --tool-call-parser qwen3_coder
       --reasoning-parser qwen3
+      --reasoning-config '{"reasoning_start_str": "<think>", "reasoning_end_str": "\nI have to answer now.\n</think>\n\n"}'
     environment:
       HF_HUB_OFFLINE: "1"
     ports:
@@ -60,6 +61,10 @@ services:
       GRASP_POLICY: ${GRASP_POLICY:-scripted}
       PUSH_POLICY: ${PUSH_POLICY:-expert}
       ISAAC_URL: http://host.docker.internal:8020
+      OTEL_ENDPOINT: ${OTEL_ENDPOINT:-}
+      AGENT_APPROVAL_TIERS: ${AGENT_APPROVAL_TIERS:-["destructive"]}
+      AGENT_TOKEN_BUDGET: ${AGENT_TOKEN_BUDGET:-0}
+      AGENT_TIME_BUDGET_S: ${AGENT_TIME_BUDGET_S:-0}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
@@ -69,6 +74,13 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+
+  jaeger:
+    profiles: ["tracing"]
+    cpuset: "${CPUS:-16-31}"
+    image: jaegertracing/all-in-one:1.62.0
+    ports:
+      - "16686:16686"
 
   frontend:
     cpuset: "${CPUS:-16-31}"

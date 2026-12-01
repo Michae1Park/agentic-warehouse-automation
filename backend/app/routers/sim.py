@@ -4,6 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
+from ..agent.loop import cancel_runs
 from ..config import settings
 from ..db import fetch_all, fetch_one, pool
 from ..sim import scenarios
@@ -13,7 +14,7 @@ router = APIRouter(prefix="/sim", tags=["simulation"])
 
 SEED_SQL = Path(settings.seed_sql_path)
 TABLES = (
-    "agent_messages, agent_runs, task_faults, inventory_transactions, exceptions, task_steps, "
+    "agent_spans, agent_approvals, agent_outbox, agent_compactions, agent_harness_events, agent_subgoals, agent_plans, agent_messages, agent_runs, task_faults, inventory_transactions, exceptions, task_steps, "
     "tasks, robots, order_lines, orders, inventory, locations, products, events"
 )
 
@@ -27,8 +28,22 @@ class ResetRequest(BaseModel):
     time_scale: float = 1.0
     scenario: str = "default"
     agent_recipes: bool = True
+    agent_policies: bool = False
+    agent_allocator: bool = False
+    agent_preview: bool = False
+    agent_closeout: bool = False
+    shift_solvers: list[str] = ["allocate", "preempt", "resolve", "flag", "put_away"]
     agent_temperature: float = 0.2
+    agent_harness: list[str] = []
+    compaction_tokens: int | None = None
     cancel_queued: bool = False
+    agent_approval_tiers: list[str] | None = None
+    agent_allowed_tiers: list[str] | None = None
+    injection_defense: bool | None = None
+    llm_thinking: bool | None = None
+    llm_thinking_budget: int | None = None
+    agent_token_budget: int | None = None
+    agent_time_budget_s: float | None = None
 
 
 def _generate_orders(rng: random.Random, count: int, skus: list[str]) -> list[tuple[int, str, int, str, list]]:
@@ -41,6 +56,7 @@ def _generate_orders(rng: random.Random, count: int, skus: list[str]) -> list[tu
 
 @router.post("/reset")
 async def reset(request: ResetRequest, http_request: Request):
+    await cancel_runs()
     if request.cancel_queued:
         await fetch_one("UPDATE tasks SET status = 'cancelled' WHERE status = 'queued' RETURNING id")
     busy = await fetch_one("SELECT id FROM tasks WHERE status IN ('queued', 'running') LIMIT 1")
@@ -70,8 +86,23 @@ async def reset(request: ResetRequest, http_request: Request):
     settings.recovery_enabled = request.recovery_enabled
     settings.route_optimization = request.route_optimization
     settings.agent_recipes = request.agent_recipes
+    settings.agent_policies = request.agent_policies
+    settings.agent_allocator = request.agent_allocator
+    settings.agent_preview = request.agent_preview
+    settings.agent_closeout = request.agent_closeout
+    settings.shift_solvers = request.shift_solvers
     settings.agent_temperature = request.agent_temperature
+    settings.agent_harness = set(request.agent_harness)
+    settings.compaction_tokens = request.compaction_tokens
+    settings.llm_thinking_budget = request.llm_thinking_budget
     settings.sim_time_scale = request.time_scale
+    settings.sim_scenario, settings.sim_seed = request.scenario, request.seed
+    for name in ("agent_approval_tiers", "agent_allowed_tiers"):
+        if getattr(request, name) is not None:
+            setattr(settings, name, set(getattr(request, name)))
+    for name in ("injection_defense", "llm_thinking", "agent_token_budget", "agent_time_budget_s"):
+        if getattr(request, name) is not None:
+            setattr(settings, name, getattr(request, name))
     missing = await world.load(request.seed, request.faults)
     missing += scenarios.physical_faults(world, request.scenario)
     for robot in http_request.app.state.robots.values():

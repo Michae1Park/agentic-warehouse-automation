@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API_URL, onEvent } from "../api";
 import Icon from "./Icon";
+import TraceDrawer from "./TraceDrawer";
 
 type ToolCall = { id: string; function: { name: string; arguments: string } };
 type Message = {
@@ -9,7 +10,9 @@ type Message = {
   content: string;
   tool_calls?: ToolCall[];
   name?: string;
+  run_id?: number | null;
 };
+type Approval = { id: number; tool: string; arguments: Record<string, unknown> };
 
 const SUGGESTIONS = [
   "Prepare order #1045 and move it to dispatch",
@@ -82,7 +85,30 @@ function renderBlocks(text: string) {
   return blocks;
 }
 
-function MessageView({ message }: { message: Message }) {
+function ApprovalCard({ approval }: { approval: Approval }) {
+  const decide = (approve: boolean) =>
+    fetch(`${API_URL}/api/agent/approvals/${approval.id}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ approve }),
+    });
+  return (
+    <div className="approval">
+      <div>
+        <b>Approval needed</b>
+        <span>
+          The agent wants to call <code>{approval.tool}</code>({toolArgs(JSON.stringify(approval.arguments))})
+        </span>
+      </div>
+      <div className="approval-actions">
+        <button className="ghost" onClick={() => decide(false)}>Deny</button>
+        <button className="approve" onClick={() => decide(true)}>Approve</button>
+      </div>
+    </div>
+  );
+}
+
+function MessageView({ message, onTrace }: { message: Message; onTrace?: (runId: number) => void }) {
   if (message.role === "tool") return null;
   if (message.role === "user" && message.content.startsWith("[SYSTEM EVENT]"))
     return <div className="msg event">{message.content.replace("[SYSTEM EVENT]", "").trim()}</div>;
@@ -105,9 +131,20 @@ function MessageView({ message }: { message: Message }) {
             ))}
           </div>
         )}
+        {onTrace && message.run_id && (
+          <button className="trace-link" onClick={() => onTrace(message.run_id!)}>
+            View trace
+          </button>
+        )}
       </div>
     </div>
   );
+}
+
+function finalOfRun(messages: Message[], index: number) {
+  const message = messages[index];
+  if (message.role !== "assistant" || message.tool_calls?.length || !message.run_id) return false;
+  return !messages.slice(index + 1).some((m) => m.run_id === message.run_id && m.role === "assistant");
 }
 
 export default function ChatPanel() {
@@ -115,6 +152,8 @@ export default function ChatPanel() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [approvals, setApprovals] = useState<Approval[]>([]);
+  const [traceRun, setTraceRun] = useState<number | null>(null);
   const logRef = useRef<HTMLDivElement>(null);
   const base = `${API_URL}/api/agent/conversations/${conversation}/messages`;
 
@@ -124,9 +163,17 @@ export default function ChatPanel() {
         .then((res) => res.json())
         .then((data) => setMessages(Array.isArray(data) ? data : []))
         .catch(() => undefined);
+    const loadApprovals = () =>
+      fetch(`${API_URL}/api/agent/approvals?conversation_id=${conversation}`)
+        .then((res) => res.json())
+        .then((data) => setApprovals(Array.isArray(data) ? data : []))
+        .catch(() => undefined);
     load();
+    loadApprovals();
     return onEvent((event) => {
-      if (event.entity === "agent_messages" && event.entity_id === conversation) load();
+      if (event.entity_id !== conversation) return;
+      if (event.entity === "agent_messages") load();
+      if (event.entity === "agent_approvals") loadApprovals();
     });
   }, [base, conversation]);
 
@@ -185,8 +232,11 @@ export default function ChatPanel() {
               </div>
             </div>
           )}
-          {messages.map((m) => (
-            <MessageView key={m.id} message={m} />
+          {messages.map((m, i) => (
+            <MessageView key={m.id} message={m} onTrace={finalOfRun(messages, i) ? setTraceRun : undefined} />
+          ))}
+          {approvals.map((a) => (
+            <ApprovalCard key={a.id} approval={a} />
           ))}
           {busy && (
             <div className="msg assistant">
@@ -215,6 +265,7 @@ export default function ChatPanel() {
           <Icon name="send" />
         </button>
       </form>
+      {traceRun !== null && <TraceDrawer runId={traceRun} onClose={() => setTraceRun(null)} />}
     </section>
   );
 }

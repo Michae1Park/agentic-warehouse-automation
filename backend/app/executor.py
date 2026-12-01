@@ -43,16 +43,19 @@ class TaskExecutor:
     async def run_forever(self) -> None:
         while True:
             try:
-                task = await self._claim_next_task()
-                if task:
-                    await self._run_task(task)
-                else:
+                if not await self.run_once():
                     await asyncio.sleep(POLL_S)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 log.exception("executor loop error")
                 await asyncio.sleep(POLL_S)
+
+    async def run_once(self) -> bool:
+        task = await self._claim_next_task()
+        if task:
+            await self._run_task(task)
+        return task is not None
 
     async def _claim_next_task(self) -> dict | None:
         return await fetch_one(
@@ -121,6 +124,15 @@ class TaskExecutor:
             self._callbacks.add(callback)
             callback.add_done_callback(self._callback_done)
 
+    async def _notify(self, task_ids: list[int]) -> None:
+        if not self.on_task_finished:
+            return
+        for task_id in task_ids:
+            paused = await fetch_one("SELECT * FROM tasks WHERE id = %s", task_id)
+            callback = asyncio.create_task(self.on_task_finished(paused))
+            self._callbacks.add(callback)
+            callback.add_done_callback(self._callback_done)
+
     def _callback_done(self, callback: asyncio.Task) -> None:
         self._callbacks.discard(callback)
         if not callback.cancelled() and callback.exception():
@@ -137,6 +149,11 @@ class TaskExecutor:
                 result = await getattr(self, f"_do_{step['action']}")(task, step)
             except RobotError as err:
                 raise StepFailed(err.code, str(err)) from err
+            except (StepFailed, TaskPaused):
+                raise
+            except Exception as err:
+                log.exception("step %s of task %s crashed", step["id"], task["id"])
+                raise StepFailed("step_error", repr(err)) from err
         except StepFailed as failure:
             await fetch_one(
                 "UPDATE task_steps SET status = 'failed', finished_at = now(), result = %s WHERE id = %s RETURNING id",
@@ -152,7 +169,8 @@ class TaskExecutor:
         if not settings.recovery_enabled or failure.code != "item_not_found" or not task["order_id"]:
             await record_fault(task["id"], step["seq"], failure.code, str(failure), None)
             return False
-        missing = await warehouse.record_missing_stock(task["id"], step["id"])
+        missing, stranded = await warehouse.record_missing_stock(task["id"], step["id"])
+        await self._notify(stranded)
         sku, location_id = missing["args"]["sku"], missing["args"]["location_id"]
         if task.get("conversation_id"):
             await record_fault(task["id"], step["seq"], failure.code, str(failure),
@@ -288,7 +306,7 @@ class TaskExecutor:
             await self.robot.place(location_id)
         except RobotError as err:
             raise StepFailed(err.code, str(err)) from err
-        placed = await warehouse.record_place(self.robot.robot_id)
+        placed = await warehouse.record_place(self.robot.robot_id, task["id"])
         audit = await self._audit_tote(task, location_id, placed)
         try:
             await self.robot.release(location_id)
@@ -329,7 +347,8 @@ class TaskExecutor:
                     "unexpected_item", f"cycle count at {location_id}: saw {sku}, which is not recorded there",
                     task_id=task["id"],
                 )
-        adjustments = await warehouse.record_count(task["id"], location_id, counts)
+        adjustments, stranded = await warehouse.record_count(task["id"], location_id, counts)
+        await self._notify(stranded)
         for adj in adjustments:
             await warehouse.raise_exception(
                 "inventory_discrepancy",

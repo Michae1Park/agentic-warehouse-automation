@@ -43,6 +43,33 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 | **Exception handling** | Failed pick, blocked path, missing stock | • Executor retries the pick and replans the path<br>• Missing stock pauses the task; the agent reallocates or escalates |
 
 <details>
+<summary><b>Features</b></summary>
+
+| Area | Feature | Where |
+|---|---|---|
+| **Agent** | Tool-calling loop on Qwen3.8-27B with 18 typed tools | `backend/app/agent/loop.py`, `tools.py` |
+| | Long-horizon harness: plan, anchor, completion check, replan | `agent/harness.py` |
+| | Priority allocator (`plan_shift`) and read-only `allocate_preview` | `agent/tools.py` |
+| **Execution** | Persistent task state machine with retries, pauses and resume | `executor.py` |
+| | Cross-dock, reallocation, release and put-away of surplus | `warehouse.py` |
+| **Perception** | VLM bin checks, tote audit, language grounding | `perception.py` |
+| | Learned grasp and push policies (SmolVLA, diffusion) ⏸️ *paused* | `vla/` |
+| **Tracing** | A span per run, LLM call, tool call, approval and harness step, with tokens and latency; robot steps joined in | `agent/trace.py`, `agent_spans` |
+| | Trace drawer in the chat: waterfall, totals, GPU cost estimate | `frontend/.../TraceDrawer.tsx` |
+| | Optional OpenTelemetry export to Jaeger (`--profile tracing`) | `OTEL_ENDPOINT` |
+| **Cost & latency** | Token and wall-clock budget per request, clean stop with a reason | `AGENT_TOKEN_BUDGET`, `AGENT_TIME_BUDGET_S` |
+| | Cost, latency and quality per model and mode | `eval/cost_report.py` |
+| **Security** | Tool permission tiers: read, plan, actuate, destructive | `agent/guard.py` |
+| | Operator approval card for destructive tools (cancel, release) | `AGENT_APPROVAL_TIERS` |
+| | Prompt-injection defense: data wrapping, instruction filter, security rule | `agent/guard.py` |
+| | Prompt-injection eval: planted instructions in order and exception text | `eval/injection_eval.py` |
+| **Durability** | Event outbox: task-finished events survive a crash | `agent_outbox` |
+| | Interrupted runs resume after a restart | `loop.recover()`, `eval/durability_eval.py` |
+| **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py`, `agent_eval.py --cases` |
+
+</details>
+
+<details>
 <summary><b>Execution trace (end-of-shift dispatch)</b></summary>
 
 **Request:** *"Get all pending DISPATCH-1 orders out before the truck leaves."* (24 tool calls over 6 turns)
@@ -58,17 +85,21 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 </details>
 
-## Evaluation
+### Evaluation (`stress_xl`, Qwen3.8-27B FP8)
 
-Simulation only. Full results, test parameters and traces: **[docs/EVALUATION.md](docs/EVALUATION.md)**
+Tested on a 20-order warehouse shift with hidden empty bins, non-pickable items, other-dock orders, and forced context compaction—scored against true physical and DB state rather than agent self-reports.
 
-| Test | Result | Baseline | Speed | Setup |
-|---|---|---|---|---|
-| **Robustness under faults** | • **100%** orders filled<br>• **87%** inventory accuracy | Without recovery: 50% filled, 81% accuracy | 84s / order | • 24 single-order requests, mock robot<br>• 15–20% fault rates |
-| **Shelf-bin perception** | • **100%** presence<br>• **92–96%** exact count<br>• **36 / 36** bad records caught | — | 1.5s / bin | 72 bins |
-| **Language grounding** | **94%** correct item | — | 1.2s / query | 306 queries |
-| **Tote audit** | • **6 / 6** exact<br>• **2 / 2** mis-packs caught | — | 1.4s / tote | 8 totes |
-| **Multi-step planning (dev set)** | • **16 / 20** multi-step scenarios solved end to end<br>• End-of-shift: **4 / 5** at ~25 tool calls (up to 28), with a mid-run re-plan | • Without recipes: 9 / 20<br>• End-of-shift: 0 / 5 | — | • 4 scenarios × 5 trials<br>• Temperature 0.7 |
+| Configuration | Shift Pass | Priority Correct | Tool Calls | Shift Time |
+|---|---:|---:|---:|---:|
+| General agent (no harness) | 10% (1/10) | 30% (3/10) | 101 | ~5 min |
+| General agent (full harness) | 10% (1/10) | 20% (2/10) | 171 | ~14 min |
+| Full harness + `plan_shift` solver | 60% (3/5) | 100% (5/5) | 38 | ~4 min |
+| **Full harness + `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **17** | **~2.5 min** |
+
+* **Operational impact (full harness + `plan_shift` + shift closer):** **96%** weighted fill across fillable orders (**97%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **34k tokens / 11 s** of LLM time per shipped order.
+* **Takeaway:** Harnessing and reasoning tokens alone didn't fix scarce-stock allocation; moving deterministic allocation, preemption, put-away, and shift close-out into code did.
+
+See [Long-Horizon Evaluation](docs/LONG_HORIZON_EVALUATION.md) for the full ablation, thinking-budget test, and business metrics.
 
 <details>
 <summary><b>Limitations</b></summary>
