@@ -12,27 +12,25 @@ In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 order
 | General agent, full harness | 10 | 10% (1/10) | 20% (2/10) | 171 | 14 min |
 | Full harness + thinking ($\le 256$ tokens) | 5 | 20% (1/5) | 60% (3/5) | 185 | 25 min |
 | Full harness + domain solver (`plan_shift`) | 5 | 60% (3/5) | 100% (5/5) | 38 | 4 min |
-| `H1`, `H2`, `H5` + `plan_shift` + shift closer | 10 | 90% (9/10) | 90% (9/10) | 10 | 3 min |
 | **Full harness + `plan_shift` + shift closer** | **10** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
 
 ### Key Takeaways
 
-1. **A general harness fixes follow-through, not judgment.** Adding persistent planning raises unfilled-order flagging from 70% to 100%, yet the model still allocates scarce inventory to the wrong priority tier.
-2. **Only persistent planning (`H1`) pulls its weight.** Across a five-component ablation, maintaining a database-backed plan drives the gains; automated checks (`H3`) and forced replanning (`H4`) add latency and tool overhead with no pass-rate improvement.
-3. **Extra reasoning tokens do not solve allocation errors.** Enabling thinking mode makes shifts $1.7\times$ slower without moving any evaluation check beyond run-to-run noise.
-4. **Rule-bound allocation belongs in tested code.** Moving priority allocation into a deterministic solver (`plan_shift`) pushes priority accuracy to 100%, cuts tool calls by $4\times$, and ships 94% of fillable orders with zero wrong shipments.
-5. **Closing the shift in code finishes the job.** A deterministic shift closer that reruns `plan_shift` and puts away receiving stock after the agent stops lifts the pass rate to 100% (10/10) at 17 tool calls and 2.5 minutes per shift.
-6. **Domain solvers need their own tests, not just end-to-end evals.** Replaying the shift with the solvers alone (no LLM) exposed two allocation bugs that the agent evals only showed as rare, hard-to-attribute priority failures.
+1. **A general harness fixes follow-through, not judgment.** Persistent planning raises unfilled-order flagging from 70% to 100%, yet the model still allocates scarce inventory to the wrong priority tier.
+2. **Only persistent planning (`H1`) pulls its weight.** Across a five-component ablation, maintaining a database-backed plan drives the gains; automated checks (`H3`) and forced replanning (`H4`) add overhead without improving pass rates.
+3. **Extra reasoning tokens do not solve allocation errors.** Enabling thinking mode makes shifts $1.7\times$ slower without moving any check beyond run-to-run noise.
+4. **Rule-bound allocation plus deterministic closeout solves the shift.** Moving priority allocation into a unit-tested solver (`plan_shift`) and closing late-arriving receiving stock in code pushes full-shift completion to **100% (10/10)** in **17 tool calls** and **2.5 minutes**.
+5. **Domain solvers need deterministic replay tests, not just LLM evals.** Replaying shifts with the solvers alone (no LLM) exposed two subtle stock-holdback bugs that end-to-end agent runs only surfaced as rare, hard-to-attribute priority misses.
 
 > **Core Design Rule:** Let the LLM handle ambiguous intent and unexpected physical exceptions. Anything with a single correct answer given current state and a business rule belongs in deterministic, unit-tested code.
 
 ## Evaluation Setup & Scoring
 
-Because long shifts exceed the model's active context budget and mutate world state mid-run, the evaluation is built to stress memory retention, exception recovery, and strict business rules simultaneously.
+Because long shifts exceed the model's active context window and mutate world state mid-run, the evaluation stresses memory retention, exception recovery, and strict business rules simultaneously.
 
 | Dimension | Specification |
 | --- | --- |
-| **Scenario (`stress_xl`)** | 20 target orders across priority tiers (`P1`–`P3`), 3 orders belonging to another dock, 3 orders containing non-pickable items, and 5 hidden empty bins |
+| **Scenario (`stress_xl`)** | 20 target orders across priority tiers (`P1`–`P3`), 3 orders for another dock, 3 orders with non-pickable items, and 5 hidden empty bins |
 | **Model & Runtime** | `Qwen3.8-27B` (FP8 via vLLM), temperature $T = 0.3$, 32k context window, forced compaction at 12k tokens to guarantee mid-shift memory compression |
 | **System Prompt** | End-state policies only—no step-by-step procedural recipes (recipes artificially inflated earlier baselines) |
 | **Execution Environment** | Physical robot execution is mocked so results isolate agent planning, state tracking, and tool decisions |
@@ -53,11 +51,11 @@ Because long shifts exceed the model's active context budget and mutate world st
 
 ## Stage 1: What Do General Harness Components Contribute?
 
-Before introducing domain-specific solvers, we tested five general-purpose agent harness mechanisms designed to survive context compaction and long horizons:
+Before introducing domain-specific solvers, we tested five general-purpose harness mechanisms designed to survive context compaction and long horizons:
 
-* **`H1` Plan:** The agent writes a structured plan to the database (one subgoal per order or chore) that is injected into context on every turn.
-* **`H2` Re-anchoring:** After context compaction, the harness restores the original user request, active plan, and live state snapshot directly from the database rather than relying on an LLM summary.
-* **`H3` Checks + Final Review:** Closing a subgoal runs an automated verification check; all subgoals must pass before the agent can terminate.
+* **`H1` Plan:** The agent writes a structured plan to the database (one subgoal per order or chore) injected into context on every turn.
+* **`H2` Re-anchoring:** After compaction, the harness restores the original request, active plan, and live state snapshot from the database rather than relying on an LLM summary.
+* **`H3` Checks + Final Review:** Closing a subgoal runs an automated verification check; all subgoals must pass before the agent can finish.
 * **`H4` Forced Replanning:** A failed check, unexpected stock change, or 3 consecutive tool calls without progress forces a plan revision.
 * **`H5` Auto-Close:** The harness automatically closes subgoals once their underlying verification check passes.
 
@@ -74,8 +72,8 @@ Before introducing domain-specific solvers, we tested five general-purpose agent
 | **Full − `H5` (Auto-close)** | 0/5 | 1/5 | 5/5 | 5/5 | 5/5 | 5/5 | 2/5 | 193 |
 
 * **`H1` (Plan) is essential:** Removing it collapses unfilled-order flagging from 10/10 to 2/5.
-* **`H2` (Re-anchoring) prevents timeouts:** Without it, 2 of 5 runs hit the execution time limit after losing track of state post-compaction.
-* **`H3` (Checks) & `H4` (Replanning) add overhead without gains:** Removing `H4` cuts tool calls by ~20% with zero degradation in pass rate.
+* **`H2` (Re-anchoring) prevents timeouts:** Without it, 2 of 5 runs hit the execution time limit after losing state post-compaction.
+* **`H3` (Checks) & `H4` (Replanning) add overhead without gains:** Removing `H4` cuts tool calls by ~20% with no pass-rate loss.
 * **`H5` (Auto-close) reduces bookkeeping:** Removing it adds ~13% more tool calls for manual subgoal cleanup.
 
 ### Failure Analysis & Testing Reasoning Tokens
@@ -84,11 +82,11 @@ Inspecting execution traces revealed three persistent failure modes that survive
 
 | Failure Mode | Frequency | Root Cause |
 | --- | --- | --- |
-| **Scarce stock misallocated** | Fails in 7–9 of 10 trials | When a bin turns up empty, lower-priority orders retain reservations needed by `P1` orders |
+| **Scarce stock misallocated** | Fails in 7–9 of 10 trials | When a bin turns up empty, lower-priority orders keep reservations needed by `P1` orders |
 | **Priority deadlock** | Observed in `Full − H2` | A paused `P1` task waits on stock held by unstarted `P3` work that the agent never cancels |
 | **Receiving surplus forgotten** | Fails in $\ge 50\%$ of trials | Put-away chores are omitted from the initial plan, leaving nothing to remind the agent at shift end |
 
-To verify whether these were simply reasoning depth failures, we enabled thinking mode with per-call token caps:
+To verify whether these were reasoning-depth failures, we enabled thinking mode with per-call token caps:
 
 | Thinking Budget | Pass Rate | Priority Accuracy | Avg. Shift Time | Avg. Output Tokens / Call |
 | --- | --- | --- | --- | --- |
@@ -96,56 +94,48 @@ To verify whether these were simply reasoning depth failures, we enabled thinkin
 | $\le 128$ **tokens** | 20% (1/5) | 60% (3/5) | 23 min | 202 |
 | $\le 256$ **tokens** | 20% (1/5) | 60% (3/5) | 25 min | 277 |
 
-No check improved beyond statistical noise, while runtime grew $1.7\times$ slower (a 512-token cap was ruled out after projecting +75 minutes per shift).
+No check improved beyond sampling noise, while runtime grew $1.7\times$ slower (a 512-token cap was ruled out after projecting +75 minutes per shift).
 
 ## Stage 2: Moving Rule-Bound Decisions Into Code
 
-Because every failure mode in Stage 1 has a single deterministic answer given current warehouse state, we consolidated priority allocation, preemption of unstarted low-priority tasks, surplus put-away, and order flagging into a unit-tested domain tool: `plan_shift`.
+Because every failure mode in Stage 1 has a single deterministic answer given current warehouse state, we moved rule-bound fulfillment logic into two unit-tested backend components while keeping the LLM in charge of interpreting intent, deciding when to replan, and reacting to physical exceptions:
 
-The agent calls `plan_shift` as one tool, but inside it is split into three steps: `read_state` takes one snapshot of orders, tasks and stock; `decide` is a pure function that walks the orders from highest to lowest priority, applies the solvers below to each, and returns a list of actions; and `apply` is the only step that writes to the database. Each solver can be switched off, and `decide` is unit-tested on hand-built snapshots without a robot or database.
+1. **`plan_shift` (Pure-Decision Solver):** Structured as a three-step pipeline—`read_state` snapshots orders, tasks, and stock; `decide` runs a pure, unit-testable function across orders from `P1` to `P3`; and `apply` commits minimal database diffs without churning valid unstarted tasks.
+2. **`close_shift` (Deterministic Shift Closer):** Runs automatically when the agent finishes—waiting for active robot work, rerunning `plan_shift` until quiescent, putting away any remaining receiving stock, and clearing stale shortage flags on orders that later shipped.
 
-| Domain Solver | Switch (`shift_solvers`) | Where It Runs | What It Does | Failure Mode It Fixes |
-| --- | --- | --- | --- | --- |
-| **Priority allocation** | `allocate` | `decide` | Allocates current physical stock to orders strictly by priority (`P1` → `P3`), dispatching only orders it can fully cover. A lower-priority order waits for a SKU while any higher-priority order still has unpicked units of it, because recorded stock may turn out to be missing | Scarce stock misallocated |
-| **Preemption** | `preempt` | `decide` | Releases an unstarted lower-priority task only when a higher-priority order needs its stock | Priority deadlock |
-| **Paused-task resolution** | `resolve` | `decide` | Resumes a task paused on an empty bin from other stock, or cancels it, returns its picked units to a shelf, and re-plans the order | Priority deadlock |
-| **Order flagging** | `flag` | `decide` | Raises one `stock_shortage` or `manual_handling` exception per order it cannot ship by robot, with the reason | Unfilled / manual orders not flagged |
-| **Surplus put-away** | `put_away` | `decide` | Moves unreserved receiving stock to a shelf bin holding the same SKU (or an empty bin) | Receiving surplus forgotten |
-| **Shift closer** | `agent_closeout` | `close_shift`, called by the agent loop when the agent finishes | Waits for the robot, reruns `plan_shift` until nothing changes, puts away anything left in receiving, and withdraws shortage flags on orders that later shipped | Late-shift put-away; stale flags |
+| Solver Module | Responsibility | Failure Mode Resolved |
+| --- | --- | --- |
+| **Priority allocation** | Allocates physical stock strictly from `P1` to `P3`, blocking lower-priority orders from claiming a SKU while any higher-priority order still has unpicked units (guarding against hidden empty bins) | Scarce stock misallocated |
+| **Preemption & task resolution** | Releases unstarted lower-priority tasks needed by higher-priority orders, and resumes or cancels/re-plans tasks paused on empty bins | Priority deadlock |
+| **Order flagging & put-away** | Emits `stock_shortage` / `manual_handling` flags for unshippable orders and returns unreserved receiving stock to shelf bins | Unfilled orders & surplus forgotten |
+| **Shift closer** | Drains robot work, reruns `plan_shift` to convergence, puts away late-arriving receiving stock, and withdraws obsolete shortage flags | Late-shift put-away & stale flags |
 
-The agent still decides *when* to call `plan_shift`, interprets the request, and reacts to events; the solvers only make the decisions that have one correct answer.
+### Results Across Solver Iterations
 
 | Configuration | Overall Pass | 1. Priority | 2. Unfilled Flagged | 6. Put-Away | Avg. Tool Calls | Avg. Shift Time |
 | --- | --- | --- | --- | --- | --- | --- |
-| **Full harness** | 10% (1/10) | 20% (2/10) | 100% (10/10) | 50% (5/10) | 171 | 14 min |
+| **Full harness (no solver)** | 10% (1/10) | 20% (2/10) | 100% (10/10) | 50% (5/10) | 171 | 14 min |
 | **Baseline + `plan_shift`** | 40% (4/10) | 60% (6/10) | 90% (9/10) | 80% (8/10) | 22 | — |
 | **Full harness + `plan_shift`** | 60% (3/5) | 100% (5/5) | 100% (5/5) | 60% (3/5) | 38 | 4 min |
-| **H1, H2, H5 + `plan_shift` + shift closer** | 90% (9/10) | 90% (9/10) | 100% (10/10) | 100% (10/10) | 10 | 3 min |
-| **Full harness + `plan_shift` + shift closer** | 100% (10/10) | 100% (10/10) | 100% (10/10) | 100% (10/10) | 24 | 5.5 min |
-| **Full harness + refactored `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
+| **Full harness + `plan_shift` + closer** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
 
-* **Priority allocation is solved (20% $\rightarrow$ 100%)**, and the general harness still contributes: without `H1`–`H5`, priority accuracy drops to 60% (6/10) because the agent fails to invoke `plan_shift` consistently after mid-shift surprises.
-* **Execution cost drops $4\times$**, falling from 171 tool calls (14 min) down to 38 tool calls (4 min).
-* **The sole remaining failure mode is late-shift put-away:** Stock arriving in receiving *after* the final `plan_shift` call is occasionally left unstored, accounting for both missed shifts (2/5) in the `Full + plan_shift` configuration.
-* **A deterministic shift closer removes it.** When the agent finishes, the closer waits for the robot, reruns `plan_shift` until nothing changes, puts away receiving stock, and withdraws shortage flags on orders that later shipped. With H3 and H4 off, the pass rate rises to 90% (9/10), put-away to 100%, and tool calls fall to 10 per shift. The one miss was a priority check failure. With the full harness (`H1`–`H5`), every trial passes (10/10), at about 2.4$\times$ the tool calls; the gap to 9/10 is within noise for $n = 10$.
-* **Refactoring `plan_shift` halves the shift time.** The original `plan_shift` cancelled every unstarted task on each call and re-created it; splitting it into `read_state` / `decide` / `apply` lets it keep tasks whose stock nobody else needs. Cancellations fall from 79% to 13% of tasks, and shift time from 5.5 to 2.5 minutes, at 10/10.
-* **Two allocation bugs were found by replaying the solvers without the LLM.** The first refactored runs scored 8/10 and 9/10, all on the priority check. Replaying the 10 `stress_xl` seeds through `plan_shift` and the shift closer alone reproduced the failures deterministically: (1) an order waiting for stock did not hold it back, so lower-priority orders took it; (2) holding back only the *unpicked* quantity is not enough when recorded stock is itself missing. The fix makes lower-priority orders wait while any higher-priority order still has unpicked units of the same SKU. The replay is now a regression test (`backend/tests/test_shift_replay.py`) that passes every check on all 10 seeds.
+* **The harness still matters alongside solvers:** Without `H1`–`H5`, `Baseline + plan_shift` drops to 40% (4/10) because the agent fails to re-invoke `plan_shift` consistently after mid-shift empty bins.
+* **The shift closer eliminates the final failure mode:** Adding deterministic closeout fixes late-shift put-away completely (60% $\rightarrow$ 100%). A lean harness (`H1`, `H2`, `H5`) with `plan_shift` and the closer also reaches 90% (9/10) in 10 tool calls—within $n = 10$ sampling noise of the full harness.
+* **Diff-based replanning halves shift time:** Early `plan_shift` versions cancelled and recreated every unstarted task on each call (79% task cancellation churn, 5.5 min/shift). Refactoring `decide` to preserve uncontested tasks cut cancellations to 13% and shift time to 2.5 minutes.
+* **Solver-only replay caught hidden allocation bugs:** Replaying all 10 `stress_xl` seeds through `plan_shift` + `close_shift` without the LLM deterministically reproduced rare priority misses (8/10–9/10 in early runs) where unpicked `P1` units failed to hold back stock against missing-bin risk. Fixing that holdback rule brought all 10 replay seeds and all 10 full-agent trials to 10/10.
 
-### Operational Outcomes
+### Operational Outcomes (`stress_xl`)
 
-Looking past the binary all-or-nothing shift check, fulfillment quality across the hardest edge-case scenario (`stress_xl`) is high:
+Across all 10 trials of the final system (**Full harness + `plan_shift` + shift closer**), operational fulfillment metrics are:
 
-| Metric | Definition | Full harness + `plan_shift` ($n = 5$) | Full harness + refactored `plan_shift` + shift closer ($n = 10$) |
-| --- | --- | --- | --- |
-| **Weighted fill rate** | Share of fillable orders shipped (weighted `P1` $\times 3$, `P2` $\times 2$, `P3` $\times 1$) | **94%** | **96%** |
-| **Fill rate by tier** | Fillable orders shipped across `P1` / `P2` / `P3` | **94% / 94% / 88%** | **97% / 95% / 95%** |
-| **Wrong shipments** | Shipped orders picked short, over-picked, or sent to wrong dock | **0%** | **0%** |
-| **Flag recall / precision** | Unshipped orders flagged / order flags that were genuinely required | **100% / 97%** | **100% / 100%** |
-| **Inference cost / order** | Average tokens and LLM wall-clock time per shipped order | **50k tokens, 19 s** | **34k tokens, 11 s** |
-
-* *Fillable* is measured against an oracle highest-priority-first allocation over true physical stock.
-* Most task cancellations (66% of total tasks) are churn, not preemption: each `plan_shift` call cancelled every unstarted task and re-issued most of them for the same order. Real preemptions of lower-priority work are a small share. Zero tasks failed or remained paused, and every missed shift (2/5) traced exclusively to the end-of-shift put-away check.
-* With the refactored `plan_shift`, only 13% of tasks are cancelled (from 79% with the original `plan_shift` and the shift closer), 87% succeed, none fail or stay paused, and no shift is missed.
+| Metric | Definition | Final System ($n = 10$) |
+| --- | --- | --- |
+| **Weighted fill rate** | Share of oracle-fillable orders shipped (`P1` $\times 3$, `P2` $\times 2$, `P3` $\times 1$) | **96%** |
+| **Fill rate by tier** | Oracle-fillable orders shipped across `P1` / `P2` / `P3` | **97% / 95% / 95%** |
+| **Wrong shipments** | Shipped orders picked short, over-picked, or sent to wrong dock | **0%** |
+| **Flag recall / precision** | Unshipped orders flagged / order flags genuinely required | **100% / 100%** |
+| **Task outcomes** | Succeeded / cancelled (preemption) / failed or paused | **87% / 13% / 0%** |
+| **Inference cost / order** | Average tokens and LLM wall-clock time per shipped order | **34k tokens, 11 s** |
 
 ## Architecture: Where the Boundary Goes
 
@@ -154,15 +144,15 @@ To prevent context rot and stale beliefs over multi-hour runs, responsibilities 
 | System Layer | Owner | Concrete Responsibilities in This System |
 | --- | --- | --- |
 | **Intent Parsing** | LLM | Resolving which dock, time constraint, and order set the user request targets |
-| **Horizon & Exception Planning** | LLM + Harness (`H1`, `H2`) | Maintaining the DB-backed plan, re-anchoring after compaction, and deciding how to react when a bin turns up empty |
-| **State & Business Logic** | Deterministic Code | Atomic stock reservations, cancelling in-flight runs on world reset, priority allocation, preemption, and put-away (`plan_shift`), and closing the shift when the agent finishes |
+| **Horizon & Exception Planning** | LLM + Harness (`H1`, `H2`) | Maintaining the DB-backed plan, re-anchoring after compaction, and deciding when to replan after physical surprises |
+| **State & Business Logic** | Deterministic Code | Atomic stock reservations, cancelling in-flight runs on world reset, priority allocation, preemption, put-away (`plan_shift`), and end-of-shift closeout (`close_shift`) |
 | **Verification & Self-Correction** | Deterministic Checks | Runtime bin verification on every pick (auto-correcting DB inventory on empty bins) and end-of-shift physical scoring |
 
-## Appendix: Reproducibility & Eval Audit Notes
+## Appendix: Reproducibility & Engineering Audit Notes
 
-* **Eval harness self-audits:** Running the benchmark surfaced two instrumentation bugs that were fixed prior to final numbers: (1) a tool-dispatch bug that invalidated the initial `plan_shift` runs (subsequently rerun), and (2) a scoring bug that counted automatic inventory-correction flags as false positives (flag precision was 97%, not 76%).
-* **Shift closer:** its first benchmark run hung because the closer waited on a queue blocked by a paused task; fixed with a regression test before the reported run. A later run hit the same pattern when returning picked units behind a paused task; also fixed with a regression test.
-* **Solver-only replay:** `backend/tests/test_shift_replay.py` runs `plan_shift` and the shift closer on `stress_xl` seeds 0–9 with no LLM and scores them with the eval's own checks. It found the two allocation bugs above, which the agent eval had shown only as rare priority failures.
+* **Eval harness self-audits:** Benchmarking caught and fixed two instrumentation bugs prior to final numbers: (1) a tool-dispatch bug invalidating initial `plan_shift` runs, and (2) a scoring bug counting automatic inventory-correction flags as false positives (flag precision was 97%, not 76%).
+* **Closer deadlock fixes:** Early shift-closer runs hung when draining queues blocked behind a paused task or when returning picked units behind a paused task; both edge cases were fixed with dedicated regression tests.
+* **Deterministic solver replay:** `backend/tests/test_shift_replay.py` runs `plan_shift` and `close_shift` directly across `stress_xl` seeds 0–9 without an LLM and verifies all six physical checks.
 * **Commands & Artifacts:**
   * Run evaluation: `python eval/agent_eval.py --configs <config> --scenarios stress_xl --trials <n> --temperature 0.3 --compact-at 12000`
   * Compute business metrics: `python eval/business_metrics.py`
