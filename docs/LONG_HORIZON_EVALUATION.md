@@ -13,6 +13,7 @@ In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 order
 | Full harness + thinking ($\le 256$ tokens) | 5 | 20% (1/5) | 60% (3/5) | 185 | 25 min |
 | Full harness + domain solver (`plan_shift`) | 5 | 60% (3/5) | 100% (5/5) | 38 | 4 min |
 | **Full harness + `plan_shift` + shift closer** | **10** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
+| *Solvers only, no LLM (`plan_shift` + shift closer)* | *10 seeds* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
 
 ### Key Takeaways
 
@@ -21,6 +22,7 @@ In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 order
 3. **Extra reasoning tokens do not solve allocation errors.** Enabling thinking mode makes shifts $1.7\times$ slower without moving any check beyond run-to-run noise.
 4. **Rule-bound allocation plus deterministic closeout solves the shift.** Moving priority allocation into a unit-tested solver (`plan_shift`) and closing late-arriving receiving stock in code pushes full-shift completion to **100% (10/10)** in **17 tool calls** and **2.5 minutes**.
 5. **Domain solvers need deterministic replay tests, not just LLM evals.** Replaying shifts with the solvers alone (no LLM) exposed two subtle stock-holdback bugs that end-to-end agent runs only surfaced as rare, hard-to-attribute priority misses.
+6. **On `stress_xl`, the deterministic layer carries the score.** `plan_shift` and the shift closer alone, with no LLM, pass all six checks on every seed. Here the LLM's measurable job is reading the request (which dock, which orders); the scenario has no decision that needs judgment, so it cannot show what the LLM adds beyond that.
 
 > **Core Design Rule:** Let the LLM handle ambiguous intent and unexpected physical exceptions. Anything with a single correct answer given current state and a business rule belongs in deterministic, unit-tested code.
 
@@ -118,11 +120,13 @@ Because every failure mode in Stage 1 has a single deterministic answer given cu
 | **Baseline + `plan_shift`** | 40% (4/10) | 60% (6/10) | 90% (9/10) | 80% (8/10) | 22 | — |
 | **Full harness + `plan_shift`** | 60% (3/5) | 100% (5/5) | 100% (5/5) | 60% (3/5) | 38 | 4 min |
 | **Full harness + `plan_shift` + closer** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **17** | **2.5 min** |
+| *Solvers only, no LLM (`plan_shift` + closer, 10 seeds)* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *100% (10/10)* | *0* | *—* |
 
 * **The harness still matters alongside solvers:** Without `H1`–`H5`, `Baseline + plan_shift` drops to 40% (4/10) because the agent fails to re-invoke `plan_shift` consistently after mid-shift empty bins.
 * **The shift closer eliminates the final failure mode:** Adding deterministic closeout fixes late-shift put-away completely (60% $\rightarrow$ 100%). A lean harness (`H1`, `H2`, `H5`) with `plan_shift` and the closer also reaches 90% (9/10) in 10 tool calls—within $n = 10$ sampling noise of the full harness.
 * **Diff-based replanning halves shift time:** Early `plan_shift` versions cancelled and recreated every unstarted task on each call (79% task cancellation churn, 5.5 min/shift). Refactoring `decide` to preserve uncontested tasks cut cancellations to 13% and shift time to 2.5 minutes.
 * **Solver-only replay caught hidden allocation bugs:** Replaying all 10 `stress_xl` seeds through `plan_shift` + `close_shift` without the LLM deterministically reproduced rare priority misses (8/10–9/10 in early runs) where unpicked `P1` units failed to hold back stock against missing-bin risk. Fixing that holdback rule brought all 10 replay seeds and all 10 full-agent trials to 10/10.
+* **Without the LLM, the solvers alone pass every check:** The same replay is a no-LLM baseline, and it matches the full agent (10/10). `stress_xl` has a precise request and only rule-bound surprises (empty bins, scarce stock, non-pickable items), so once those rules are in code the agent's measurable contribution is parsing the request and calling `plan_shift`. Measuring what the LLM adds needs scenarios where no rule decides the answer, such as an ambiguous request or a trade-off between a deadline and priorities. The replay runs once per deterministic seed, so it has no sampling noise.
 
 ### Operational Outcomes (`stress_xl`)
 
@@ -143,7 +147,7 @@ To prevent context rot and stale beliefs over multi-hour runs, responsibilities 
 
 | System Layer | Owner | Concrete Responsibilities in This System |
 | --- | --- | --- |
-| **Intent Parsing** | LLM | Resolving which dock, time constraint, and order set the user request targets |
+| **Intent Parsing** | LLM | Resolving which dock, time constraint, and order set the user request targets (on `stress_xl`, the only step that needs the LLM) |
 | **Horizon & Exception Planning** | LLM + Harness (`H1`, `H2`) | Maintaining the DB-backed plan, re-anchoring after compaction, and deciding when to replan after physical surprises |
 | **State & Business Logic** | Deterministic Code | Atomic stock reservations, cancelling in-flight runs on world reset, priority allocation, preemption, put-away (`plan_shift`), and end-of-shift closeout (`close_shift`) |
 | **Verification & Self-Correction** | Deterministic Checks | Runtime bin verification on every pick (auto-correcting DB inventory on empty bins) and end-of-shift physical scoring |
