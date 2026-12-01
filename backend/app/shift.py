@@ -297,7 +297,10 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
 async def _wait_idle(timeout_s: float = 900) -> None:
     deadline = asyncio.get_running_loop().time() + timeout_s
     while asyncio.get_running_loop().time() < deadline:
-        if not await fetch_one("SELECT id FROM tasks WHERE status IN ('queued', 'running') LIMIT 1"):
+        if not await fetch_one(
+                """SELECT id FROM tasks t WHERE t.status = 'running' OR (t.status = 'queued' AND NOT EXISTS (
+                       SELECT 1 FROM tasks paused WHERE paused.robot_id = t.robot_id AND paused.status = 'planned'
+                         AND paused.error LIKE 'item_not_found%%' AND paused.id < t.id)) LIMIT 1"""):
             return
         await asyncio.sleep(0.5)
     raise WarehouseError("tasks did not finish before closing the shift")

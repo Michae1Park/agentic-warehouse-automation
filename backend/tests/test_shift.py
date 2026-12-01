@@ -181,3 +181,19 @@ async def test_close_is_idempotent(executor):
 
     assert second["dispatched"] == [] and second["put_away"] == []
     assert await flags(2) == ["stock_shortage"]
+
+
+async def test_close_does_not_wait_on_a_queue_blocked_by_a_paused_task(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1, "B-01-1": 1})
+    await set_stock("SKU-1002", {"A-02-1": 1})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(2, 2, {"SKU-1002": 1})
+    await dispatch(1)
+    await drain(executor)
+    await dispatch(2)
+
+    await close(executor)
+
+    assert await order_status(1) == "completed"
+    assert await order_status(2) == "completed"
