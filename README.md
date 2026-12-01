@@ -85,27 +85,21 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 </details>
 
-## Evaluation
+### Evaluation (`stress_xl`, Qwen3.8-27B FP8)
 
-Simulation only. A whole shift per trial: *"Get all pending DISPATCH-1 orders out before the truck leaves"*, with 20 orders, 5 hidden empty bins, manual-only and other-dock orders. Scored against the true physical state.
+Tested on a 20-order warehouse shift with hidden empty bins, non-pickable items, other-dock orders, and forced context compaction—scored against true physical and DB state rather than agent self-reports.
 
-**Capability ablation** (general agent, no domain solver; 10 trials for Baseline and Full, 5 for the others; a trial passes only if all six checks pass)
+| Configuration | Shift Pass | Priority Correct | Tool Calls | Shift Time |
+|---|---:|---:|---:|---:|
+| General agent (no harness) | 10% (1/10) | 30% (3/10) | 101 | ~5 min |
+| General agent (full harness) | 10% (1/10) | 20% (2/10) | 171 | ~14 min |
+| Full harness + `plan_shift` solver | 60% (3/5) | 100% (5/5) | 38 | ~4 min |
+| **`plan_shift` + shift closer (`H1`, `H2`, `H5`)** | **90% (9/10)** | **90% (9/10)** | **10** | **~3 min** |
 
-| | Pass | Priority | Unfilled flagged | Put-away | Tool calls / trial |
-|---|---|---|---|---|---|
-| **Baseline** (no harness) | 1/10 | 3/10 | 7/10 | 4/10 | 101 |
-| **Full harness** (H1–H5) | 1/10 | 2/10 | 10/10 | 5/10 | 171 |
-| − H1 plan | 0/5 | 2/5 | 2/5 | 1/5 | 103 |
-| − H2 re-anchoring | 1/5 | 1/5 | 4/5 | 3/5 | 176 |
-| − H3 checks + review | 0/5 | 3/5 | 5/5 | 1/5 | 168 |
-| − H4 replanning | 0/5 | 1/5 | 5/5 | 1/5 | 134 |
-| − H5 auto-close | 0/5 | 1/5 | 5/5 | 2/5 | 193 |
+* **Operational impact (`plan_shift` + shift closer):** **91%** weighted fill across fillable orders (**88%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **28k tokens / 9 s** of LLM time per shipped order.
+* **Takeaway:** Harnessing and reasoning tokens alone didn't fix scarce-stock allocation; moving deterministic allocation, preemption, put-away, and shift close-out into code did.
 
-- The plan (H1) is what makes the agent follow through: every unfilled order flagged with it, 2/5 without
-- No general component fixes allocation under scarce stock (priority) or forgotten receiving stock (put-away); these move to deterministic mechanisms in stage 2
-
-- **[Long-horizon evaluation](docs/LONG_HORIZON_EVALUATION.md):** full ablation, findings, then domain mechanisms and business effectiveness
-- **[Reliability evaluation](docs/RELIABILITY_EVAL.md):** prompt injection and crash recovery (to be rerun)
+See [Long-Horizon Evaluation](docs/LONG_HORIZON_EVALUATION.md) for the full ablation, thinking-budget test, and business metrics.
 
 <details>
 <summary><b>Limitations</b></summary>
