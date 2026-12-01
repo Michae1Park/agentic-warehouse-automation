@@ -10,7 +10,7 @@ Everything runs in simulation. Scripts are in `eval/`, raw results in `eval/resu
 |---|---|---|
 | **1. Capability ablation** | What do general harness components contribute? | Done |
 | **2. Domain mechanisms** | Which deterministic mechanisms fix what stage 1 can't? | Preliminary |
-| **3. Business effectiveness** | Does the system deliver operational value? | Planned |
+| **3. Business effectiveness** | Does the system deliver operational value? | Done |
 
 **Key results** (`stress_xl`, a trial passes only if all six checks pass)
 
@@ -173,21 +173,22 @@ Full harness with the model's thinking mode on, capped per LLM call. 5 trials pe
 
 Configs: `pol-alloc`, `full-pol-alloc-auto`.
 
-## Stage 3: Business effectiveness (planned)
+## Stage 3: Business effectiveness
 
 **Question:** run as a whole shift, does the system deliver what an operations manager would pay for?
 
-| Metric | What it measures |
-|---|---|
-| **Shift completion rate** | Shift requests completed correctly end to end (all six checks) |
-| **Task completion rate** | Robot tasks that succeeded, vs failed, cancelled or left paused |
-| **Order fill rate, by priority** | Fillable orders shipped, P1 weighted most |
-| **Orders per hour** | Throughput in sim time |
-| **Wrong shipments** | Orders shipped with wrong or missing units |
-| **Inventory accuracy** | DB records matching the physical world after the shift |
-| **Exceptions raised vs needed** | Flags for real problems vs noise |
-| **Human escalations** | Decisions handed to a person |
-| **Cost per order** | LLM tokens and GPU time per shipped order |
-| **Recovery time** | Time from a surprise to a resolved plan |
+Config: **Full harness + plan_shift** (`full-pol-alloc-auto`), 5 trials on `stress_xl`.
 
-Baselines: the scripted planner (no LLM), and the same shift without recovery.
+| Metric | What it measures | Result |
+|---|---|---|
+| **Shift completion** | Shift requests completed correctly end to end (all six checks) | 60% |
+| **Tasks** | Robot tasks succeeded / failed / cancelled / left paused | 34% / 0% / 66% / 0% |
+| **Fill by priority** | Fillable orders shipped, P1 / P2 / P3 | 94% / 94% / 88% |
+| **Weighted fill** | Fill with P1 ×3, P2 ×2, P3 ×1 | 94% |
+| **Wrong shipments** | Shipped orders with any line picked short or over | 0% |
+| **Flag recall / precision** | Unshipped orders flagged / flags that were needed | 100% / 76% |
+| **Cost per order** | Tokens and LLM time per shipped order | 50k tokens, 19 s |
+
+- **Fillable:** a highest-priority-first allocation over true physical stock can fill it
+- Cancellations come from `plan_shift` replanning, not failures
+- Computed by `eval/business_metrics.py`
