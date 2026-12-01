@@ -68,7 +68,6 @@ async def run_shift(executor, scenario: str, seed: int, mode: str) -> tuple[dict
         await scenarios.setup(conn, scenario, seed)
     await world.load(seed)
     missing = scenarios.physical_faults(world, scenario)
-    settings.agent_allocator = True
     spec = scenarios.judgment_spec
     initial = await snapshot()
     if mode == "control" and scenario == "judgment_notes":

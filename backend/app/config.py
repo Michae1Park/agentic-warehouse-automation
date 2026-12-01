@@ -9,14 +9,7 @@ class Settings(BaseSettings):
     llm_thinking: bool = False
     llm_thinking_budget: int | None = None
     agent_max_iterations: int = 40
-    agent_recipes: bool = True
-    agent_policies: bool = False
-    agent_allocator: bool = False
-    agent_preview: bool = False
-    agent_closeout: bool = False
-    shift_solvers: list[str] = ["allocate", "preempt", "resolve", "flag", "put_away"]
     agent_temperature: float = 0.2
-    agent_harness: set[str] = set()
     llm_context_tokens: int = 32768
     compaction_threshold: float = 0.8
     compaction_tokens: int | None = None

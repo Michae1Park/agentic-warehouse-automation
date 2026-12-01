@@ -20,22 +20,13 @@ log = logging.getLogger(__name__)
 
 PROMPTS = Path(__file__).parent / "prompts"
 GENERAL_RULES = (PROMPTS / "general_rules.md").read_text().strip()
-RECIPES = (PROMPTS / "recipes.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
 POLICIES = (PROMPTS / "policies.md").read_text().strip()
 ALLOCATOR = (PROMPTS / "allocator.md").read_text().strip()
 
 
 def system_prompt() -> str:
-    parts = [GENERAL_RULES]
-    if harness.on(harness.PLAN):
-        parts.append(HARNESS_PLAN)
-    if settings.agent_recipes:
-        parts.append(RECIPES)
-    if settings.agent_policies:
-        parts.append(POLICIES)
-    if settings.agent_allocator:
-        parts.append(ALLOCATOR)
+    parts = [GENERAL_RULES, HARNESS_PLAN, POLICIES, ALLOCATOR]
     if settings.injection_defense:
         parts.append(guard.SECURITY_RULES)
     return "\n\n".join(parts)
@@ -248,9 +239,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             async with tracer.span("harness", "compaction", messages=len(messages)):
                 messages, ids = await harness.compact(client, conversation_id, messages, ids)
             last_prompt, added_chars = 0, sum(len(str(m.get("content") or "")) for m in messages)
-        request = messages
-        if harness.on(harness.PLAN):
-            request = [*messages, {"role": "user", "content": await harness.plan_message(conversation_id)}]
+        request = [*messages, {"role": "user", "content": await harness.plan_message(conversation_id)}]
         async with tracer.span("llm", settings.llm_model, messages=len(request)) as span:
             started = time.perf_counter()
             response = await client.chat.completions.create(
@@ -284,12 +273,11 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             settings.sim_robot_paused = False
             if _inbox[conversation_id]:
                 continue
-            if settings.agent_closeout:
-                try:
-                    await _close_shifts(ctx, tracer, lambda: bool(_inbox[conversation_id]))
-                except shift.Interrupted:
-                    await tracer.event("harness", "close_shift_interrupted")
-                    continue
+            try:
+                await _close_shifts(ctx, tracer, lambda: bool(_inbox[conversation_id]))
+            except shift.Interrupted:
+                await tracer.event("harness", "close_shift_interrupted")
+                continue
             if _inbox[conversation_id]:
                 continue
             review = await harness.final_review(conversation_id)
@@ -336,7 +324,7 @@ async def _close_shifts(ctx: ToolContext, tracer: Tracer, interrupt=None) -> Non
         report = await shift.close_shift([r["detail"] for r in rows], ctx.robot_id, ctx.conversation_id,
                                          interrupt=interrupt)
         await tracer.event("harness", "close_shift", **report)
-    plan = await harness.active_plan(ctx.conversation_id) if rows and harness.on(harness.AUTOCLOSE) else None
+    plan = await harness.active_plan(ctx.conversation_id) if rows else None
     if plan:
         await harness.auto_close(plan["id"])
 

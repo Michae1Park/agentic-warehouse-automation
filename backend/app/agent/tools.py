@@ -6,7 +6,6 @@ import asyncio
 import time
 
 from .. import shift, warehouse
-from ..config import settings
 from ..db import fetch_all, fetch_one
 from . import harness
 
@@ -97,13 +96,8 @@ async def plan_fulfillment(ctx: ToolContext, order_id: int, dispatch_location: s
 async def plan_shift(ctx: ToolContext, dispatch_location: str):
     report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id)
     await harness.log_event(ctx.conversation_id, "shift", dispatch_location)
-    if harness.on(harness.PLAN):
-        report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
+    report["plan"] = await harness.sync_shift_plan(ctx.conversation_id, report)
     return report
-
-
-async def allocate_preview(ctx: ToolContext, dispatch_location: str):
-    return await shift.allocate_preview(dispatch_location)
 
 
 async def release_task(ctx: ToolContext, task_id: int):
@@ -153,7 +147,7 @@ async def clear_blocker(ctx: ToolContext, task_id: int):
 
 
 async def reallocate_pick(ctx: ToolContext, task_id: int, include_receiving: bool = False):
-    return await warehouse.reallocate_pick(task_id, include_receiving, preempt=settings.agent_allocator)
+    return await warehouse.reallocate_pick(task_id, include_receiving, preempt=True)
 
 
 async def cancel_task(ctx: ToolContext, task_id: int):
@@ -333,20 +327,8 @@ SHIFT_TOOL = Tool(
             ["dispatch_location"]),
     plan_shift,
 )
-PREVIEW_TOOL = Tool(
-    "allocate_preview",
-    "Read-only. Compute a priority allocation (1 first) of current stock (shelves and receiving) across every open "
-    "order for a dispatch area, as if unstarted tasks were cancelled. Per order it proposes dispatch, resume (a task "
-    "paused on missing stock), in_flight, manual (non-robot-pickable item) or short (with the missing units and, for "
-    "a paused task, the units it already picked). Also lists unstarted tasks, stock left after allocation and "
-    "receiving surplus. It changes nothing: you decide and act with the other tools. Call it before acting on a "
-    "dispatch area's orders and again after any stock change.",
-    _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
-            ["dispatch_location"]),
-    allocate_preview,
-)
 PLAN_TOOLS = harness.plan_tools(Tool, _params)
-TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL, PREVIEW_TOOL]}
+TOOLS_BY_NAME = {tool.name: tool for tool in TOOLS + PLAN_TOOLS + [SHIFT_TOOL]}
 
 
 PREEMPT_NOTE = (" If the gap is held by unstarted lower-priority orders or receiving put-aways, those tasks are "
@@ -354,8 +336,6 @@ PREEMPT_NOTE = (" If the gap is held by unstarted lower-priority orders or recei
 
 
 def active_tools() -> list[Tool]:
-    tools = TOOLS + ([SHIFT_TOOL] if settings.agent_allocator else []) + ([PREVIEW_TOOL] if settings.agent_preview else [])
-    if settings.agent_allocator:
-        tools = [replace(t, description=t.description + PREEMPT_NOTE) if t.name == "reallocate_pick" else t
-                 for t in tools]
-    return tools + PLAN_TOOLS if harness.on(harness.PLAN) else tools
+    tools = [replace(t, description=t.description + PREEMPT_NOTE) if t.name == "reallocate_pick" else t
+             for t in TOOLS]
+    return tools + [SHIFT_TOOL] + PLAN_TOOLS

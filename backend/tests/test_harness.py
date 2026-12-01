@@ -3,7 +3,6 @@ import pytest
 from app import warehouse
 from app.agent import harness
 from app.agent.tools import ToolContext
-from app.config import settings
 from app.warehouse import WarehouseError
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, set_stock
@@ -93,7 +92,6 @@ async def test_create_plan_rejects_invalid_subgoals(clean_db, subgoals, message)
 
 
 async def test_closing_a_subgoal_runs_its_check(clean_db):
-    settings.agent_harness = {harness.PLAN, harness.CHECK}
     await set_stock("SKU-1001", {"A-01-1": 2})
     await add_order(1, 1, {"SKU-1001": 1})
     await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
@@ -105,7 +103,6 @@ async def test_closing_a_subgoal_runs_its_check(clean_db):
 
 
 async def test_failed_check_forces_a_replan(clean_db):
-    settings.agent_harness = {harness.PLAN, harness.CHECK, harness.REPLAN}
     await set_stock("SKU-1001", {"A-01-1": 2})
     await add_order(1, 1, {"SKU-1001": 1})
     await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})

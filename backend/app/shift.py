@@ -405,7 +405,7 @@ async def quarantine(location_id: str, reason: str, robot_id: str, conversation_
 
 
 async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> dict:
-    solvers = tuple(settings.shift_solvers)
+    solvers = SOLVERS
     returned = []
     for _ in range(5):
         state = await read_state(dock)
@@ -424,7 +424,7 @@ async def plan_shift(dock: str, robot_id: str, conversation_id: str | None) -> d
 
 async def allocate_preview(dock: str) -> dict:
     state = await read_state(dock)
-    actions = decide(state, tuple(settings.shift_solvers))
+    actions = decide(state)
     proposal = []
     for kind, orders in (("dispatch", actions.dispatch), ("resume", actions.resume), ("in_flight", actions.keep),
                          ("in_flight", actions.queue), ("deferred", actions.deferred), ("manual", actions.manual),

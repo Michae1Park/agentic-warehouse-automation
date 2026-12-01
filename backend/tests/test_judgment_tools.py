@@ -110,7 +110,7 @@ async def test_manager_message_reaches_the_active_run(clean_db, monkeypatch):
 
     assert result["stop_reason"] == "completed"
     assert len(seen) == 2
-    assert seen[1][-1] == {"role": "user", "content": "cancel order 7"}
+    assert {"role": "user", "content": "cancel order 7"} in seen[1]
     assert not loop._deliveries
     assert not loop.settings.sim_robot_paused
 
@@ -127,7 +127,7 @@ async def test_manager_message_without_an_active_run_starts_one(clean_db, monkey
     await asyncio.gather(*loop._deliveries)
 
     assert result == {"queued": True, "delivered_into_active_run": False}
-    assert seen[0][-1] == {"role": "user", "content": "hold order 3"}
+    assert {"role": "user", "content": "hold order 3"} in seen[0]
 
 
 async def test_closer_yields_to_a_pending_manager_message(executor):

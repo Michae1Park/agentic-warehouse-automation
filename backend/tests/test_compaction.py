@@ -19,8 +19,7 @@ class FakeClient:
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=create))
 
 
-async def compacted_note(components: set[str]) -> str:
-    settings.agent_harness = components
+async def compacted_note() -> str:
     await set_stock("SKU-1001", {"A-01-1": 2})
     await add_order(1, 1, {"SKU-1001": 1})
     await fetch_one("INSERT INTO agent_runs (conversation_id, user_message) VALUES (%s, %s) RETURNING id",
@@ -38,16 +37,8 @@ async def compacted_note(components: set[str]) -> str:
     return compacted[1]["content"]
 
 
-async def test_compaction_without_reanchoring_inserts_only_the_summary(clean_db):
-    note = await compacted_note(set())
-
-    assert "- handled order 1" in note
-    assert REQUEST not in note
-    assert "Current state" not in note
-
-
 async def test_reanchoring_restores_request_and_database_state(clean_db):
-    note = await compacted_note({harness.ANCHOR})
+    note = await compacted_note()
 
     assert "- handled order 1" in note
     assert f"Original request: {REQUEST}" in note

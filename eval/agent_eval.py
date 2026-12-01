@@ -31,43 +31,6 @@ def request_for(scenario: str, seed: int) -> str:
     return SCENARIOS[scenario]
 RECEIVING = "STAGING-1"
 UNRESOLVED = "unresolved_subgoal"
-HARNESS = {"plan": "H1", "anchor": "H2", "check": "H3", "replan": "H4"}
-CONFIGS = {
-    "b0": [], "h1": ["plan"], "h12": ["plan", "anchor"], "h123": ["plan", "anchor", "check"],
-    "full": ["plan", "anchor", "check", "replan"], "full-h1": ["anchor", "check", "replan"],
-    "full-h2": ["plan", "check", "replan"], "full-h3": ["plan", "anchor", "replan"],
-    "full-h4": ["plan", "anchor", "check"],
-    "pol": [], "pol-alloc": [], "full-pol": ["plan", "anchor", "check", "replan"],
-    "full-pol-alloc": ["plan", "anchor", "check", "replan"],
-    "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
-    "h125-pol-close": ["plan", "anchor", "autoclose"],
-    "full-pol-close-auto": ["plan", "anchor", "check", "replan", "autoclose"],
-    "full-pol-preview": ["plan", "anchor", "check", "replan"],
-}
-FULL = CONFIGS["full-pol-alloc-auto"]
-CONFIGS["full-pol-auto"] = FULL
-for component in FULL:
-    CONFIGS[f"full-no-{component}"] = [c for c in FULL if c != component]
-FEATURES = {
-    "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
-    "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
-    "h125-pol-close": {"policies", "allocator", "closeout"},
-    "full-pol-close-auto": {"policies", "allocator", "closeout"},
-    "full-pol-preview": {"policies", "preview"},
-    "full-pol-auto": {"policies"},
-    **{f"full-no-{component}": {"policies"} for component in FULL},
-}
-SOLVERS = ["allocate", "preempt", "resolve", "flag", "put_away"]
-for base in ("h125-pol-close", "full-pol-close-auto"):
-    for solver in SOLVERS:
-        CONFIGS[f"{base}-no-{solver}"] = CONFIGS[base]
-        FEATURES[f"{base}-no-{solver}"] = FEATURES[base]
-
-
-def solvers_for(variant: str) -> list[str]:
-    return [s for s in SOLVERS if not variant.endswith(f"-no-{s}")]
-
-
 def request(api: str, path: str, body: dict | None = None, timeout: float = 900):
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(api + path, data=data, headers={"content-type": "application/json"},
@@ -365,9 +328,7 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--seeds", type=int, nargs="+", help="run these seeds instead of 0..trials-1")
     parser.add_argument("--compact-at", type=int, help="compact the agent context at this many tokens")
-    parser.add_argument("--variants", nargs="+", default=["recipes", "no_recipes"])
-    parser.add_argument("--configs", nargs="+", choices=list(CONFIGS),
-                        help="harness configs to run without recipes; replaces --variants")
+    parser.add_argument("--variants", nargs="+", default=["final"], help="label for this agent version")
     parser.add_argument("--time-scale", type=float, default=20)
     parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--limit-s", type=float, default=900)
@@ -388,21 +349,14 @@ def main() -> None:
         saved = json.loads(results.read_text())
         rows = [r for r in (saved["rows"] if isinstance(saved, dict) else saved) if r["settled"]]
     finished = {(r["scenario"], r["variant"], r["trial"]) for r in rows}
-    variants = args.configs or args.variants
+    variants = args.variants
     for scenario in args.scenarios:
         for variant in variants:
             for trial in args.seeds or range(args.trials):
                 if (scenario, variant, trial) in finished:
                     continue
                 reset = reset_when_idle(args.api, {"seed": trial, "scenario": scenario, "time_scale": args.time_scale,
-                                                     "agent_recipes": variant == "recipes",
-                                                     "agent_harness": CONFIGS.get(variant, []),
                                                      "compaction_tokens": args.compact_at,
-                                                     "agent_policies": "policies" in FEATURES.get(variant, set()),
-                                                     "agent_allocator": "allocator" in FEATURES.get(variant, set()),
-                                                     "agent_preview": "preview" in FEATURES.get(variant, set()),
-                                                     "agent_closeout": "closeout" in FEATURES.get(variant, set()),
-                                                     "shift_solvers": solvers_for(variant),
                                                      "agent_temperature": args.temperature,
                                                      "agent_approval_tiers": [], "llm_thinking": args.thinking,
                                                      "llm_thinking_budget": args.thinking_budget,
@@ -437,7 +391,6 @@ def main() -> None:
                     "turns": len(runs), "wall_s": round(time.time() - started, 1),
                     "model": config["model"], "thinking": config["thinking"], **usage(runs),
                     "tools": [c["function"]["name"] for m in messages for c in (m.get("tool_calls") or [])],
-                    "harness": CONFIGS.get(variant, []),
                     "peak_prompt_tokens": max((r.get("peak_prompt_tokens") or 0 for r in runs), default=0),
                     "harness_stats": request(args.api, f"/api/agent/conversations/{conversation}/harness"),
                     "unresolved_exceptions": sum(e.get("type") == UNRESOLVED for e in state["exceptions"]),

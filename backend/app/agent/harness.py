@@ -6,7 +6,6 @@ from ..config import settings
 from ..db import fetch_all, fetch_one
 from ..warehouse import WarehouseError
 
-PLAN, ANCHOR, CHECK, REPLAN, AUTOCLOSE = "plan", "anchor", "check", "replan", "autoclose"
 CHECK_TYPES = ("order_dispatched", "order_flagged", "order_untouched", "order_withheld", "task_not_paused",
                "stock_put_away")
 STATUSES = ("open", "in_progress", "done", "failed", "dropped")
@@ -18,10 +17,6 @@ STOCK_TOOLS = {"plan_fulfillment", "reallocate_pick"}
 RECEIVING = "STAGING-1"
 UNRESOLVED = "unresolved_subgoal"
 SKU_PATTERN = re.compile(r"SKU-\d+")
-
-
-def on(component: str) -> bool:
-    return component in settings.agent_harness
 
 
 async def log_event(conversation_id: str, kind: str, detail: str = "") -> None:
@@ -133,11 +128,11 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
     revised = {**subgoal, "check_type": check or subgoal["check_type"], "order_id": order_id or subgoal["order_id"],
                "task_id": task_id or subgoal["task_id"]}
     reply = {"id": id, "status": status}
-    if status == "done" and on(CHECK):
+    if status == "done":
         state, reason = await verify(revised)
         if state != "ok":
             reply = {"id": id, "status": subgoal["status"], "check": state, "reason": reason}
-            if state == "fail" and on(REPLAN):
+            if state == "fail":
                 reply["replan"] = await trigger(ctx.conversation_id, f"check failed for {id}: {reason}",
                                                 order_ids=[revised["order_id"]] if revised["order_id"] else [])
             return reply
@@ -273,11 +268,9 @@ def render_table(rows: list[dict]) -> str:
 async def plan_message(conversation_id: str) -> str:
     plan = await active_plan(conversation_id)
     if not plan:
-        first = "plan_shift (it writes the plan) or create_plan" if settings.agent_allocator else "create_plan"
-        return f"[HARNESS PLAN] No plan yet. Call {first} before any robot action."
-    if on(AUTOCLOSE):
-        await auto_close(plan["id"])
-        plan = await active_plan(conversation_id)
+        return "[HARNESS PLAN] No plan yet. Call plan_shift (it writes the plan) or create_plan before any robot action."
+    await auto_close(plan["id"])
+    plan = await active_plan(conversation_id)
     text = f"[HARNESS PLAN] Objective: {plan['objective']}\n{render_table(await plan_subgoals(plan['id']))}"
     if plan["needs_revision"]:
         text += f"\nRevision required before the next robot action: {plan['needs_revision']}"
@@ -285,12 +278,12 @@ async def plan_message(conversation_id: str) -> str:
 
 
 async def gate(conversation_id: str, tool_name: str) -> str | None:
-    if tool_name not in ROBOT_TOOLS or not on(PLAN):
+    if tool_name not in ROBOT_TOOLS:
         return None
     plan = await active_plan(conversation_id)
     if not plan:
         return "no plan yet: call create_plan (one subgoal per order or chore) before robot actions"
-    if on(REPLAN) and plan["needs_revision"]:
+    if plan["needs_revision"]:
         return (f"plan revision required first ({plan['needs_revision']}): call update_subgoal, add_subgoals "
                 "or create_plan")
     return None
@@ -357,7 +350,7 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
 async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) -> str | None:
     if name in PLAN_TOOL_NAMES:
         return None
-    if on(REPLAN) and name in STOCK_TOOLS and "error" in outcome and "robot-pickable" not in outcome["error"]:
+    if name in STOCK_TOOLS and "error" in outcome and "robot-pickable" not in outcome["error"]:
         try:
             parsed = json.loads(args or "{}")
         except json.JSONDecodeError:
@@ -368,7 +361,7 @@ async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) 
             order_ids.append(task and task["order_id"])
         return await trigger(conversation_id, f"{name} failed: {outcome['error']}", order_ids=order_ids)
     plan = await active_plan(conversation_id)
-    if not (on(REPLAN) and on(PLAN) and plan) or plan["needs_revision"]:
+    if not plan or plan["needs_revision"]:
         return None
     unfinished = [s for s in await plan_subgoals(plan["id"]) if s["status"] in UNFINISHED]
     if not unfinished:
@@ -381,7 +374,7 @@ async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) 
 
 
 async def on_event(conversation_id: str, message: str) -> str | None:
-    if not (on(REPLAN) and message.startswith("[SYSTEM EVENT]")):
+    if not message.startswith("[SYSTEM EVENT]"):
         return None
     if "item_not_found" not in message and "Findings" not in message and "failed" not in message:
         return None
@@ -406,7 +399,7 @@ async def _in_flight(conversation_id: str) -> bool:
 
 
 async def _stalled(conversation_id: str) -> tuple[dict | None, list[tuple[dict, str]]]:
-    plan = await active_plan(conversation_id) if on(PLAN) else None
+    plan = await active_plan(conversation_id)
     if plan:
         stalled = []
         for s in await plan_subgoals(plan["id"]):
@@ -428,7 +421,7 @@ async def _stalled(conversation_id: str) -> tuple[dict | None, list[tuple[dict, 
 
 
 async def final_review(conversation_id: str) -> str | None:
-    if not on(CHECK) or await _in_flight(conversation_id):
+    if await _in_flight(conversation_id):
         return None
     plan, stalled = await _stalled(conversation_id)
     if not stalled:
@@ -562,12 +555,10 @@ async def compact(client, conversation_id: str, messages: list[dict], ids: list[
     )
     summary = response.choices[0].message.content or ""
     content = f"[CONTEXT COMPACTED] Earlier messages were summarized.\nSummary so far:\n{summary}"
-    if on(ANCHOR):
-        content += (f"\n[HARNESS RE-ANCHOR]\nOriginal request: {await original_request(conversation_id)}\n"
-                    f"Current state (from the database):\n{await state_snapshot(conversation_id)}\n"
-                    "Stock numbers seen before this point may be stale; look them up again before relying on them.")
-        if on(PLAN):
-            content += "\n" + await plan_message(conversation_id)
+    content += (f"\n[HARNESS RE-ANCHOR]\nOriginal request: {await original_request(conversation_id)}\n"
+                f"Current state (from the database):\n{await state_snapshot(conversation_id)}\n"
+                "Stock numbers seen before this point may be stale; look them up again before relying on them.\n"
+                + await plan_message(conversation_id))
     upto = max((i for i in ids[1:start] if i is not None), default=None)
     if upto is None:
         return messages, ids

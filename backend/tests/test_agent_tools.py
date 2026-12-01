@@ -1,6 +1,5 @@
 from app import warehouse
-from app.agent.tools import ToolContext, active_tools, wait_for_task
-from app.config import settings
+from app.agent.tools import ToolContext, wait_for_task
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, set_stock
 
@@ -47,27 +46,11 @@ async def test_wait_reports_undispatched_task(clean_db):
     assert result["error"] is None
 
 
-def test_reallocate_pick_mentions_preemption_only_with_the_allocator(clean_db):
-    def description() -> str:
-        return next(t.description for t in active_tools() if t.name == "reallocate_pick")
-
-    settings.agent_allocator = False
-    assert "preempted_lower_priority" not in description()
-    settings.agent_allocator = True
-    try:
-        assert "preempted_lower_priority" in description()
-    finally:
-        settings.agent_allocator = False
-
-
-async def test_allocator_variant_of_reallocate_pick_is_callable(executor):
+async def test_reallocate_pick_is_callable_with_preemption(executor):
     from app.agent.loop import _call_tool
 
     paused, _ = await paused_and_queued(executor)
-    settings.agent_allocator = True
-    try:
-        result = await _call_tool(CONTEXT, "reallocate_pick", f'{{"task_id": {paused}}}')
-    finally:
-        settings.agent_allocator = False
+
+    result = await _call_tool(CONTEXT, "reallocate_pick", f'{{"task_id": {paused}}}')
 
     assert "unknown tool" not in str(result)

@@ -33,7 +33,6 @@ async def test_solver_alone_passes_every_stress_xl_check(executor, seed):
         await scenarios.setup(conn, "stress_xl", seed)
     await world.load(seed)
     missing = scenarios.physical_faults(world, "stress_xl")
-    settings.agent_allocator = True
     initial = await snapshot()
     running = asyncio.create_task(executor.run_forever())
     try:
