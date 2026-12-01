@@ -12,7 +12,8 @@ In this benchmark, a single user instruction (*"Get all pending DISPATCH-1 order
 | General agent, full harness | 10 | 10% (1/10) | 20% (2/10) | 171 | 14 min |
 | Full harness + thinking ($\le 256$ tokens) | 5 | 20% (1/5) | 60% (3/5) | 185 | 25 min |
 | Full harness + domain solver (`plan_shift`) | 5 | 60% (3/5) | 100% (5/5) | 38 | 4 min |
-| **`H1`, `H2`, `H5` + `plan_shift` + shift closer** | **10** | **90% (9/10)** | **90% (9/10)** | **10** | **3 min** |
+| `H1`, `H2`, `H5` + `plan_shift` + shift closer | 10 | 90% (9/10) | 90% (9/10) | 10 | 3 min |
+| **Full harness + `plan_shift` + shift closer** | **10** | **100% (10/10)** | **100% (10/10)** | **24** | **5.5 min** |
 
 ### Key Takeaways
 
@@ -116,28 +117,29 @@ The agent still decides *when* to call `plan_shift`, interprets the request, and
 | **Full harness** | 10% (1/10) | 20% (2/10) | 100% (10/10) | 50% (5/10) | 171 | 14 min |
 | **Baseline + `plan_shift`** | 40% (4/10) | 60% (6/10) | 90% (9/10) | 80% (8/10) | 22 | — |
 | **Full harness + `plan_shift`** | 60% (3/5) | 100% (5/5) | 100% (5/5) | 60% (3/5) | 38 | 4 min |
-| **H1, H2, H5 + `plan_shift` + shift closer** | **90% (9/10)** | **90% (9/10)** | **100% (10/10)** | **100% (10/10)** | **10** | **3 min** |
+| **H1, H2, H5 + `plan_shift` + shift closer** | 90% (9/10) | 90% (9/10) | 100% (10/10) | 100% (10/10) | 10 | 3 min |
+| **Full harness + `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **100% (10/10)** | **24** | **5.5 min** |
 
 * **Priority allocation is solved (20% $\rightarrow$ 100%)**, and the general harness still contributes: without `H1`–`H5`, priority accuracy drops to 60% (6/10) because the agent fails to invoke `plan_shift` consistently after mid-shift surprises.
 * **Execution cost drops $4\times$**, falling from 171 tool calls (14 min) down to 38 tool calls (4 min).
 * **The sole remaining failure mode is late-shift put-away:** Stock arriving in receiving *after* the final `plan_shift` call is occasionally left unstored, accounting for both missed shifts (2/5) in the `Full + plan_shift` configuration.
-* **A deterministic shift closer removes it.** When the agent finishes, the closer waits for the robot, reruns `plan_shift` until nothing changes, puts away receiving stock, and withdraws shortage flags on orders that later shipped. With H3 and H4 off, the pass rate rises to 90% (9/10), put-away to 100%, and tool calls fall to 10 per shift. The one miss was a priority check failure.
+* **A deterministic shift closer removes it.** When the agent finishes, the closer waits for the robot, reruns `plan_shift` until nothing changes, puts away receiving stock, and withdraws shortage flags on orders that later shipped. With H3 and H4 off, the pass rate rises to 90% (9/10), put-away to 100%, and tool calls fall to 10 per shift. The one miss was a priority check failure. With the full harness (`H1`–`H5`), every trial passes (10/10), at about 2.4$\times$ the tool calls; the gap to 9/10 is within noise for $n = 10$.
 
 ### Operational Outcomes
 
 Looking past the binary all-or-nothing shift check, fulfillment quality across the hardest edge-case scenario (`stress_xl`) is high:
 
-| Metric | Definition | Full harness + `plan_shift` ($n = 5$) | `H1`, `H2`, `H5` + `plan_shift` + shift closer ($n = 10$) |
-| --- | --- | --- | --- |
-| **Weighted fill rate** | Share of fillable orders shipped (weighted `P1` $\times 3$, `P2` $\times 2$, `P3` $\times 1$) | **94%** | **91%** |
-| **Fill rate by tier** | Fillable orders shipped across `P1` / `P2` / `P3` | **94% / 94% / 88%** | **88% / 95% / 95%** |
-| **Wrong shipments** | Shipped orders picked short, over-picked, or sent to wrong dock | **0%** | **0%** |
-| **Flag recall / precision** | Unshipped orders flagged / order flags that were genuinely required | **100% / 97%** | **100% / 100%** |
-| **Inference cost / order** | Average tokens and LLM wall-clock time per shipped order | **50k tokens, 19 s** | **28k tokens, 9 s** |
+| Metric | Definition | Full harness + `plan_shift` ($n = 5$) | `H1`, `H2`, `H5` + `plan_shift` + shift closer ($n = 10$) | Full harness + `plan_shift` + shift closer ($n = 10$) |
+| --- | --- | --- | --- | --- |
+| **Weighted fill rate** | Share of fillable orders shipped (weighted `P1` $\times 3$, `P2` $\times 2$, `P3` $\times 1$) | **94%** | **91%** | **96%** |
+| **Fill rate by tier** | Fillable orders shipped across `P1` / `P2` / `P3` | **94% / 94% / 88%** | **88% / 95% / 95%** | **94% / 98% / 100%** |
+| **Wrong shipments** | Shipped orders picked short, over-picked, or sent to wrong dock | **0%** | **0%** | **0%** |
+| **Flag recall / precision** | Unshipped orders flagged / order flags that were genuinely required | **100% / 97%** | **100% / 100%** | **100% / 100%** |
+| **Inference cost / order** | Average tokens and LLM wall-clock time per shipped order | **50k tokens, 19 s** | **28k tokens, 9 s** | **39k tokens, 15 s** |
 
 * *Fillable* is measured against an oracle highest-priority-first allocation over true physical stock.
 * Most task cancellations (66% of total tasks) are churn, not preemption: each `plan_shift` call cancelled every unstarted task and re-issued most of them for the same order. Real preemptions of lower-priority work are a small share. Zero tasks failed or remained paused, and every missed shift (2/5) traced exclusively to the end-of-shift put-away check.
-* With the shift closer, cancellations rise to 79% of tasks (the closer reruns `plan_shift`), still with zero failed or paused tasks; its single missed shift (1/10) failed the priority check.
+* With the shift closer, cancellations rise to 79% of tasks (the closer reruns `plan_shift`), still with zero failed or paused tasks; its single missed shift (1/10) failed the priority check. The full-harness closer run has the same 79% cancellation share and no missed shift.
 
 ## Architecture: Where the Boundary Goes
 
