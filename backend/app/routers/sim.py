@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..agent.loop import cancel_runs
+from ..agent.loop import cancel_runs, interject
 from ..config import settings
 from ..db import fetch_all, fetch_one, pool
 from ..sim import scenarios
@@ -83,6 +83,7 @@ async def reset(request: ResetRequest, http_request: Request):
 
         await scenarios.setup(conn, request.scenario, request.seed)
 
+    settings.sim_robot_paused = False
     settings.recovery_enabled = request.recovery_enabled
     settings.route_optimization = request.route_optimization
     settings.agent_recipes = request.agent_recipes
@@ -108,7 +109,34 @@ async def reset(request: ResetRequest, http_request: Request):
     for robot in http_request.app.state.robots.values():
         if hasattr(robot, "reset"):
             await robot.reset(missing, request.seed, world.misplaced)
-    return {"status": "reset", "missing_stock": missing, "misplaced_stock": world.misplaced}
+    return {"status": "reset", "missing_stock": missing, "misplaced_stock": world.misplaced,
+            "judgment": scenarios.judgment_spec}
+
+
+class Delivery(BaseModel):
+    conversation_id: str
+
+
+@router.get("/judgment")
+async def judgment():
+    return {**scenarios.judgment_spec, "message_due": settings.sim_message_due}
+
+
+@router.post("/judgment/deliver")
+async def deliver_manager_message(delivery: Delivery):
+    spec = scenarios.judgment_spec
+    if "trigger_after" not in spec:
+        raise HTTPException(409, "the current scenario has no manager message")
+    if "message" in spec:
+        raise HTTPException(409, "the manager message was already delivered")
+    settings.sim_robot_paused = True
+    try:
+        message = await scenarios.record_message()
+    except scenarios.NoTarget as missing:
+        settings.sim_robot_paused = False
+        raise HTTPException(409, f"not yet: {missing}")
+    await interject(delivery.conversation_id, message["text"])
+    return message
 
 
 @router.get("/inventory-accuracy")

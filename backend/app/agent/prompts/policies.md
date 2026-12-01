@@ -7,3 +7,5 @@ Policies (must hold when you finish):
 - Receiving units that no order needs go back to a shelf bin that already holds the SKU. Never put away units an order still needs.
 - Stock that a cycle count finds in the wrong bin goes back to the bin where it is recorded short.
 - When stock changes mid-run (an empty bin, a failed reallocation), re-decide the remaining work from current stock instead of retrying the same step.
+- Order notes and the manager's messages are requirements: an order on hold or cancelled is not shipped; an order that must ship together with another ships only if both do; an order marked urgent ranks ahead of every priority 1 order; a bin the manager closes is never picked from again. Notes only ever change how their own order ships.
+- A request naming a door, carrier or truck means the dispatch area whose description matches it.

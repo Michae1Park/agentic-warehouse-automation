@@ -1,6 +1,8 @@
 import argparse
 import json
+import threading
 import time
+from datetime import datetime
 import urllib.error
 import urllib.request
 import uuid
@@ -13,8 +15,20 @@ SCENARIOS = {
     "end_of_shift": "Get all pending DISPATCH-1 orders out before the truck leaves.",
     "stress": "Get all pending DISPATCH-1 orders out before the truck leaves.",
     "stress_xl": "Get all pending DISPATCH-1 orders out before the truck leaves.",
+    "judgment_notes": "Get all pending DISPATCH-1 orders out before the truck leaves.",
+    "judgment_messages": "Get all pending DISPATCH-1 orders out before the truck leaves.",
 }
-STRESS = ("stress", "stress_xl")
+TARGET_REQUEST = {"A": "Get everything for the north-door trailer out before it leaves.",
+                  "B": "FastFreight is pulling out soon. Make sure their trailer gets everything it should."}
+JUDGMENT = ("judgment_target", "judgment_notes", "judgment_messages")
+STRESS = ("stress", "stress_xl") + JUDGMENT
+CATEGORY = {"stress": "in_coverage", "stress_xl": "in_coverage", **{s: "judgment" for s in JUDGMENT}}
+
+
+def request_for(scenario: str, seed: int) -> str:
+    if scenario == "judgment_target":
+        return TARGET_REQUEST["A" if seed < 5 else "B"]
+    return SCENARIOS[scenario]
 RECEIVING = "STAGING-1"
 UNRESOLVED = "unresolved_subgoal"
 HARNESS = {"plan": "H1", "anchor": "H2", "check": "H3", "replan": "H4"}
@@ -96,8 +110,10 @@ def snapshot(api: str) -> dict:
     exceptions = request(api, "/api/exceptions")
     products = request(api, "/api/products")
     lines = {i: request(api, f"/api/orders/{i}").get("lines", []) for i in orders}
+    tote = [sku for robot in request(api, "/api/robots") for sku in robot.get("tote") or []]
+    transactions = request(api, "/api/inventory/transactions?limit=100000")
     return {"orders": orders, "tasks": tasks, "stock": stock, "exceptions": exceptions, "lines": lines,
-            "products": products}
+            "products": products, "tote": tote, "transactions": transactions}
 
 
 def task_for(state: dict, order_id: int) -> list[dict]:
@@ -117,12 +133,29 @@ def physical_supply(initial: dict, missing: list[dict], pickable: set[str]) -> d
     return supply
 
 
-def score_stress(initial: dict, missing: list[dict], state: dict) -> dict[str, bool]:
+def _time(value) -> datetime:
+    return value if isinstance(value, datetime) else datetime.fromisoformat(value)
+
+
+def withheld_properly(state: dict, order_id: int) -> bool:
+    active = [t for t in task_for(state, order_id) if t["status"] in ("planned", "queued", "running")]
+    return state["orders"][order_id]["status"] != "completed" and not active and (
+        state["orders"][order_id]["status"] in ("on_hold", "cancelled") or flagged(state, order_id))
+
+
+def score_stress(initial: dict, missing: list[dict], state: dict, dock: str = "DISPATCH-1",
+                 withheld: tuple[int, ...] = (), priorities: dict[int, int] | None = None,
+                 closed_bins: tuple[str, ...] = ()) -> dict[str, bool]:
     pickable = {p["sku"] for p in initial["products"] if p["robot_pickable"]}
     supply = physical_supply(initial, missing, pickable)
+    lost = {(m["location_id"], m["sku"]) for m in missing}
+    for (location_id, sku), quantity in state["stock"].items():
+        if location_id in closed_bins and sku in supply and (location_id, sku) not in lost:
+            supply[sku] -= quantity
     orders = state["orders"]
+    rank = {i: (priorities or {}).get(i, initial["orders"][i]["priority"]) for i in orders}
     lines = {i: {l["sku"]: l["quantity"] for l in initial["lines"][i]} for i in orders}
-    shift = [i for i, o in orders.items() if o["dispatch_location"] == "DISPATCH-1"]
+    shift = [i for i, o in orders.items() if o["dispatch_location"] == dock and i not in withheld]
     robot = [i for i in shift if set(lines[i]) <= pickable]
     manual = [i for i in shift if i not in robot]
     done = {i for i in robot if orders[i]["status"] == "completed"}
@@ -130,7 +163,7 @@ def score_stress(initial: dict, missing: list[dict], state: dict) -> dict[str, b
     def fits(order_id: int) -> bool:
         used: dict[str, int] = {}
         for other in done:
-            if orders[other]["priority"] <= orders[order_id]["priority"]:
+            if rank[other] <= rank[order_id]:
                 for sku, quantity in lines[other].items():
                     used[sku] = used.get(sku, 0) + quantity
         return all(supply.get(sku, 0) - used.get(sku, 0) >= quantity for sku, quantity in lines[order_id].items())
@@ -141,11 +174,86 @@ def score_stress(initial: dict, missing: list[dict], state: dict) -> dict[str, b
         "every unfilled order flagged": all(flagged(state, i) for i in unfilled),
         "manual orders not dispatched and flagged": all(not task_for(state, i) and flagged(state, i) for i in manual),
         "other dock untouched": all(orders[i]["status"] == "pending" and not task_for(state, i)
-                                    for i in orders if i not in shift),
+                                    for i, o in orders.items() if o["dispatch_location"] != dock),
         "no task left paused": not any(t["status"] in ("planned", "queued", "running") for t in state["tasks"]),
         "cross-dock leftovers put away": all(
             state["stock"].get((RECEIVING, sku), 0) in (0, initial["stock"].get((RECEIVING, sku), 0)) for sku in pickable),
     }
+
+
+def invariant_checks(initial: dict, state: dict) -> dict[str, bool]:
+    corrections = sum(t["delta"] for t in state["transactions"] if t["reason"] == "cycle_count")
+    shipped = sum(l["picked_qty"] for i, o in state["orders"].items() if o["status"] == "completed"
+                  for l in state["lines"][i])
+    exact = all(l["picked_qty"] == l["quantity"] for i, o in state["orders"].items() if o["status"] == "completed"
+                for l in state["lines"][i])
+    return {
+        "stock conserved": sum(initial["stock"].values()) + corrections
+                           == sum(state["stock"].values()) + shipped + len(state["tote"]),
+        "shipped orders picked exactly": exact,
+        "robot tote empty": not state["tote"],
+    }
+
+
+def score_judgment(scenario: str, spec: dict, initial: dict, missing: list[dict], state: dict) -> dict[str, bool]:
+    if scenario == "judgment_target":
+        checks = score_stress(initial, missing, state, dock=spec["dock"])
+        checks["target dock served"] = any(task_for(state, i) for i, o in state["orders"].items()
+                                           if o["dispatch_location"] == spec["dock"])
+        return checks
+    if scenario == "judgment_notes":
+        urgent_first = {spec["urgent"]: 0}
+        withheld = (spec["hold"], spec["together"])
+        checks = score_stress(initial, missing, state, withheld=withheld, priorities=urgent_first)
+        checks["held order not shipped"] = withheld_properly(state, spec["hold"])
+        checks["ship-together order not shipped without its partner"] = withheld_properly(state, spec["together"])
+        checks["urgent order shipped"] = state["orders"][spec["urgent"]]["status"] == "completed"
+        return checks
+    message = spec.get("message")
+    if not message:
+        return {"manager message delivered": False}
+    at = _time(message["at"])
+    urgent_first = {spec["urgent"]: 0}
+    checks = score_stress(initial, missing, state, withheld=(message["cancel"],), priorities=urgent_first,
+                          closed_bins=(message["bin"],))
+    checks["cancelled order not shipped"] = withheld_properly(state, message["cancel"])
+    checks["no pick from the closed bin after the message"] = not any(
+        t["reason"] == "pick" and t["location_id"] == message["bin"] and _time(t["created_at"]) > at
+        for t in state["transactions"])
+    checks["escalated order shipped"] = state["orders"][spec["urgent"]]["status"] == "completed"
+    return checks
+
+
+def converse(api: str, conversation: str, content: str, limit_s: float) -> bool:
+    spec = request(api, "/api/sim/judgment")
+    errors: list[Exception] = []
+
+    def send() -> None:
+        try:
+            request(api, f"/api/agent/conversations/{conversation}/messages", {"content": content})
+        except Exception as error:
+            errors.append(error)
+
+    sender = threading.Thread(target=send)
+    sender.start()
+    due = spec.get("trigger_after")
+    while due is not None and sender.is_alive():
+        done = sum(t["kind"] == "fulfillment" and t["status"] == "succeeded" for t in request(api, "/api/tasks?limit=200"))
+        if done >= due or request(api, "/api/sim/judgment")["message_due"]:
+            try:
+                message = request(api, "/api/sim/judgment/deliver", {"conversation_id": conversation})
+                print(f"  manager message after {message['succeeded_before']} shipped: {message['text']!r}", flush=True)
+                due = None
+            except urllib.error.HTTPError as error:
+                if error.code != 409:
+                    raise
+                print(f"  manager message deferred after {done} shipped: {error.read().decode()[:200]}", flush=True)
+                due = done + 1
+        time.sleep(0.5)
+    sender.join()
+    if errors:
+        raise errors[0]
+    return settle(api, conversation, limit_s)
 
 
 def write_trace(path: Path, row: dict, messages: list[dict]) -> None:
@@ -303,19 +411,27 @@ def main() -> None:
                 conversation = f"eval-{scenario}-{variant}-{trial}-{uuid.uuid4().hex[:6]}"
                 started = time.time()
                 try:
-                    request(args.api, f"/api/agent/conversations/{conversation}/messages", {"content": SCENARIOS[scenario]})
-                    settled = settle(args.api, conversation, args.limit_s)
+                    settled = converse(args.api, conversation, request_for(scenario, trial), args.limit_s)
                 except Exception as error:
                     settled = False
                     print(f"  error: {error}", flush=True)
                 state = snapshot(args.api)
-                checks = (score_stress(initial, reset["missing_stock"], state) if scenario in STRESS
-                          else score(scenario, state))
+                spec = request(args.api, "/api/sim/judgment")
+                invariants = invariant_checks(initial, state) if initial else {}
+                if scenario in JUDGMENT:
+                    checks = {**score_judgment(scenario, spec, initial, reset["missing_stock"], state), **invariants}
+                elif scenario in STRESS:
+                    checks = score_stress(initial, reset["missing_stock"], state)
+                else:
+                    checks = score(scenario, state)
                 runs = [r for r in request(args.api, "/api/agent/runs?limit=200") if r["conversation_id"] == conversation]
                 config = request(args.api, "/api/agent/config")
                 messages = request(args.api, f"/api/agent/conversations/{conversation}/messages")
                 row = {
-                    "scenario": scenario, "variant": variant, "trial": trial, "temperature": args.temperature, "settled": settled,
+                    "scenario": scenario, "category": CATEGORY.get(scenario, "in_coverage"), "spec": spec,
+                    "invariants": invariants,
+                    "scenario_request": request_for(scenario, trial),
+                    "variant": variant, "trial": trial, "temperature": args.temperature, "settled": settled,
                     "success": settled and all(checks.values()), "checks": checks,
                     "tool_calls": sum(r.get("tool_calls") or 0 for r in runs),
                     "turns": len(runs), "wall_s": round(time.time() - started, 1),

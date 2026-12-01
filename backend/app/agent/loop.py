@@ -43,6 +43,8 @@ def system_prompt() -> str:
 
 client = AsyncOpenAI(base_url=settings.llm_base_url, api_key="unused")
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_inbox: dict[str, list[str]] = defaultdict(list)
+_deliveries: set[asyncio.Task] = set()
 
 
 def _dump(value) -> str:
@@ -126,14 +128,50 @@ async def run_agent(conversation_id: str, user_message: str, robot_id: str | Non
                     resumed_from: int | None = None) -> dict:
     current = asyncio.current_task()
     _active_runs.add(current)
+    robot_id = robot_id or settings.robot_ids[0]
     try:
         async with _locks[conversation_id]:
-            return await _run(conversation_id, user_message, robot_id or settings.robot_ids[0], resumed_from)
+            return await _run(conversation_id, user_message, robot_id, resumed_from)
     finally:
         _active_runs.discard(current)
+        _schedule_inbox(conversation_id, robot_id)
+
+
+async def interject(conversation_id: str, content: str, robot_id: str | None = None) -> dict:
+    _inbox[conversation_id].append(content)
+    await harness.log_event(conversation_id, "manager_message", content)
+    running = _locks[conversation_id].locked()
+    _schedule_inbox(conversation_id, robot_id or settings.robot_ids[0])
+    return {"queued": True, "delivered_into_active_run": running}
+
+
+def _schedule_inbox(conversation_id: str, robot_id: str) -> None:
+    if not _inbox[conversation_id] or _locks[conversation_id].locked():
+        return
+    delivery = asyncio.create_task(_deliver_inbox(conversation_id, robot_id))
+    _deliveries.add(delivery)
+    delivery.add_done_callback(_deliveries.discard)
+
+
+def _take_inbox(conversation_id: str) -> list[str]:
+    messages, _inbox[conversation_id] = _inbox[conversation_id], []
+    return messages
+
+
+async def _deliver_inbox(conversation_id: str, robot_id: str) -> None:
+    current = asyncio.current_task()
+    _active_runs.add(current)
+    try:
+        async with _locks[conversation_id]:
+            if _inbox[conversation_id]:
+                await _run(conversation_id, "\n".join(_take_inbox(conversation_id)), robot_id, None)
+    finally:
+        _active_runs.discard(current)
+        _schedule_inbox(conversation_id, robot_id)
 
 
 async def cancel_runs() -> int:
+    _inbox.clear()
     runs = [task for task in _active_runs if task is not asyncio.current_task()]
     for task in runs:
         task.cancel()
@@ -157,6 +195,7 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
             reply, stop_reason = await _loop(ToolContext(conversation_id, robot_id), run["id"], tracer, user_message, stats)
         except Exception as error:
             log.exception("agent run %s failed", run["id"])
+            settings.sim_robot_paused = False
             reply, stop_reason = f"The agent stopped on an internal error: {error}", "error"
             root.status = "error"
             await _append(conversation_id, {"role": "assistant", "content": reply}, run["id"])
@@ -180,6 +219,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
     messages, ids = [{"role": "system", "content": system_prompt()}, *history], [None, *history_ids]
     last_prompt, added_chars = 0, 0
     started_run = time.monotonic()
+    answering_manager = False
 
     async def add(message: dict) -> None:
         nonlocal added_chars
@@ -193,6 +233,9 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         await add({"role": "user", "content": event})
 
     for _ in range(settings.agent_max_iterations):
+        for text in _take_inbox(conversation_id):
+            await add({"role": "user", "content": text})
+            answering_manager = True
         budget = _over_budget(stats, started_run)
         if budget:
             used = stats["prompt_tokens"] + stats["completion_tokens"]
@@ -238,9 +281,20 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         await add(assistant)
 
         if not choice.tool_calls:
+            settings.sim_robot_paused = False
+            if _inbox[conversation_id]:
+                continue
             if settings.agent_closeout:
-                await _close_shifts(ctx, tracer)
+                try:
+                    await _close_shifts(ctx, tracer, lambda: bool(_inbox[conversation_id]))
+                except shift.Interrupted:
+                    await tracer.event("harness", "close_shift_interrupted")
+                    continue
+            if _inbox[conversation_id]:
+                continue
             review = await harness.final_review(conversation_id)
+            if not review and _inbox[conversation_id]:
+                continue
             if not review:
                 return assistant["content"], "completed"
             await tracer.event("harness", "final_review")
@@ -266,6 +320,8 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             stats["tool_ms"] += int((time.perf_counter() - started) * 1000)
             stats["tool_calls"] += 1
             await add({"role": "tool", "tool_call_id": call.id, "name": name, "content": _dump(outcome)})
+        if answering_manager:
+            settings.sim_robot_paused = answering_manager = False
         for injection in injections[-1:]:
             await tracer.event("harness", "tool_hint")
             await add({"role": "user", "content": injection})
@@ -273,11 +329,12 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
     return "I could not complete this request within the step limit.", "step_limit"
 
 
-async def _close_shifts(ctx: ToolContext, tracer: Tracer) -> None:
+async def _close_shifts(ctx: ToolContext, tracer: Tracer, interrupt=None) -> None:
     rows = await fetch_all("SELECT DISTINCT detail FROM agent_harness_events WHERE conversation_id = %s AND kind = 'shift'",
                            ctx.conversation_id)
-    for row in rows:
-        report = await shift.close_shift(row["detail"], ctx.robot_id, ctx.conversation_id)
+    if rows:
+        report = await shift.close_shift([r["detail"] for r in rows], ctx.robot_id, ctx.conversation_id,
+                                         interrupt=interrupt)
         await tracer.event("harness", "close_shift", **report)
     plan = await harness.active_plan(ctx.conversation_id) if rows and harness.on(harness.AUTOCLOSE) else None
     if plan:

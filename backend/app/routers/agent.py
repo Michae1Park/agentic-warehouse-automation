@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from ..agent.loop import run_agent
+from ..agent.loop import interject, run_agent
 from ..config import settings
 from ..db import fetch_all, fetch_one
 
@@ -25,6 +25,11 @@ class Decision(BaseModel):
 @router.post("/conversations/{conversation_id}/messages")
 async def send_message(conversation_id: str, request: ChatRequest):
     return await run_agent(conversation_id, request.content)
+
+
+@router.post("/conversations/{conversation_id}/interject")
+async def send_interjection(conversation_id: str, request: ChatRequest):
+    return await interject(conversation_id, request.content)
 
 
 @router.get("/conversations/{conversation_id}/messages")

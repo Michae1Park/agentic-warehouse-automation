@@ -15,7 +15,7 @@ class WarehouseError(Exception):
 
 async def get_order(order_id: int) -> dict | None:
     order = await fetch_one(
-        "SELECT id, customer, status, priority, dispatch_location FROM orders WHERE id = %s", order_id
+        "SELECT id, customer, status, priority, dispatch_location, notes FROM orders WHERE id = %s", order_id
     )
     if order:
         order["lines"] = await fetch_all(
@@ -63,8 +63,8 @@ async def _match_description(text: str) -> list[dict]:
 async def find_stock(sku: str) -> list[dict]:
     return await fetch_all(
         """
-        SELECT i.location_id, i.quantity, i.reserved, i.quantity - i.reserved AS available
-        FROM inventory i WHERE i.sku = %s ORDER BY available DESC
+        SELECT i.location_id, i.quantity, i.reserved, i.quantity - i.reserved AS available, l.quarantined
+        FROM inventory i JOIN locations l ON l.id = i.location_id WHERE i.sku = %s ORDER BY available DESC
         """,
         sku,
     )
@@ -91,7 +91,7 @@ async def _allocate(conn: AsyncConnection, sku: str, needed: int,
         """
         SELECT i.id, i.location_id, i.quantity - i.reserved AS available, l.x, l.y
         FROM inventory i JOIN locations l ON l.id = i.location_id
-        WHERE i.sku = %s AND i.quantity > i.reserved AND l.kind = ANY(%s)
+        WHERE i.sku = %s AND i.quantity > i.reserved AND l.kind = ANY(%s) AND NOT l.quarantined
         ORDER BY l.kind = 'staging', available DESC
         FOR UPDATE OF i
         """,
@@ -475,7 +475,8 @@ async def _preemptable(task_id: int, include_receiving: bool) -> tuple[str, int,
     kinds = ["storage", "staging"] if include_receiving else ["storage"]
     available = await fetch_one(
         """SELECT COALESCE(SUM(i.quantity - i.reserved), 0)::INT AS n FROM inventory i
-           JOIN locations l ON l.id = i.location_id WHERE i.sku = %s AND l.kind = ANY(%s)""", need["sku"], kinds)
+           JOIN locations l ON l.id = i.location_id WHERE i.sku = %s AND l.kind = ANY(%s) AND NOT l.quarantined""",
+        need["sku"], kinds)
     holders = await fetch_all(
         """
         SELECT t.id, t.kind, t.order_id, o.priority, SUM((s.args->>'quantity')::int)::INT AS held
@@ -603,8 +604,14 @@ async def plan_relocation(
         cur = await conn.execute(
             "SELECT * FROM locations WHERE id = %s AND kind IN ('storage', 'staging')", (to_location,)
         )
-        if not await cur.fetchone():
+        target = await cur.fetchone()
+        if not target:
             raise WarehouseError(f"{to_location} is not a storage location")
+        cur = await conn.execute("SELECT id FROM locations WHERE id = ANY(%s) AND quarantined",
+                                 ([from_location, to_location],))
+        closed = await cur.fetchone()
+        if closed:
+            raise WarehouseError(f"{closed['id']} is quarantined")
         cur = await conn.execute(
             "SELECT id, quantity - reserved AS available FROM inventory WHERE sku = %s AND location_id = %s FOR UPDATE",
             (sku, from_location),

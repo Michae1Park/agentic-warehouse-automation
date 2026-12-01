@@ -43,13 +43,36 @@ TASK_ID = {"type": "integer", "description": "Task id returned by a planning too
 async def list_orders(ctx: ToolContext, status: str | None = None):
     where = "WHERE status = %s" if status else ""
     return await fetch_all(
-        f"SELECT id, customer, status, priority, dispatch_location FROM orders {where} ORDER BY priority, id",
+        f"SELECT id, customer, status, priority, dispatch_location, notes FROM orders {where} ORDER BY priority, id",
         *((status,) if status else ()),
     )
 
 
 async def get_order(ctx: ToolContext, order_id: int):
     return await warehouse.get_order(order_id) or {"error": f"order {order_id} not found"}
+
+
+async def list_dispatch_areas(ctx: ToolContext):
+    return await fetch_all(
+        """SELECT l.id, l.description, COUNT(o.id) FILTER (WHERE o.status IN ('pending', 'in_progress'))::INT AS open_orders
+           FROM locations l LEFT JOIN orders o ON o.dispatch_location = l.id
+           WHERE l.kind = 'dispatch' GROUP BY l.id, l.description ORDER BY l.id""")
+
+
+async def hold_order(ctx: ToolContext, order_id: int, reason: str):
+    return await shift.withdraw_order(order_id, "on_hold", reason, ctx.robot_id, ctx.conversation_id)
+
+
+async def cancel_order(ctx: ToolContext, order_id: int, reason: str):
+    return await shift.withdraw_order(order_id, "cancelled", reason, ctx.robot_id, ctx.conversation_id)
+
+
+async def set_order_priority(ctx: ToolContext, order_id: int, priority: int, reason: str):
+    return await shift.set_priority(order_id, priority, reason)
+
+
+async def quarantine_location(ctx: ToolContext, location_id: str, reason: str):
+    return await shift.quarantine(location_id, reason, ctx.robot_id, ctx.conversation_id)
 
 
 async def find_stock(ctx: ToolContext, sku: str):
@@ -138,7 +161,8 @@ async def cancel_task(ctx: ToolContext, task_id: int):
 
 
 async def get_location(ctx: ToolContext, location_id: str):
-    location = await fetch_one("SELECT id, kind, aisle, bay, level FROM locations WHERE id = %s", location_id)
+    location = await fetch_one("SELECT id, kind, aisle, bay, level, description, quarantined FROM locations "
+                               "WHERE id = %s", location_id)
     if not location:
         return {"error": f"location {location_id} not found"}
     location["stock"] = await fetch_all(
@@ -200,10 +224,12 @@ async def report_exception(ctx: ToolContext, type: str, message: str, order_id: 
 
 
 TOOLS = [
-    Tool("list_orders", "List orders, optionally filtered by status.",
+    Tool("list_dispatch_areas", "List dispatch areas (loading doors) with their description and open order count.",
+         _params(), list_dispatch_areas),
+    Tool("list_orders", "List orders with customer, priority, dispatch area and notes, optionally filtered by status.",
          _params({"status": {"type": "string", "enum": ["pending", "in_progress", "completed", "failed", "cancelled"]}}),
          list_orders),
-    Tool("get_order", "Get an order with its line items (SKU, product name, quantity, picked quantity).",
+    Tool("get_order", "Get an order with its notes and line items (SKU, product name, quantity, picked quantity).",
          _params({"order_id": ORDER_ID}, ["order_id"]), get_order),
     Tool("find_stock", "Find shelf locations and available quantity for a product, given its SKU or its name.",
          _params({"sku": PRODUCT}, ["sku"]), find_stock),
@@ -268,6 +294,24 @@ TOOLS = [
          _params({"task_id": TASK_ID}, ["task_id"]), release_task),
     Tool("cancel_task", "Cancel a planned or queued task and release its inventory reservations.",
          _params({"task_id": TASK_ID}, ["task_id"]), cancel_task),
+    Tool("hold_order",
+         "Put an order on hold so it is not shipped this shift: cancels its open tasks (returning picked units to "
+         "shelves) and sets it on_hold. Fails if its task is running.",
+         _params({"order_id": ORDER_ID, "reason": {"type": "string"}}, ["order_id", "reason"]), hold_order),
+    Tool("cancel_order",
+         "Cancel an order: cancels its open tasks (returning picked units to shelves) and sets it cancelled. Fails if "
+         "its task is running.",
+         _params({"order_id": ORDER_ID, "reason": {"type": "string"}}, ["order_id", "reason"]), cancel_order),
+    Tool("set_order_priority",
+         "Change an open order's priority: 1 is highest of the normal tiers, 0 ranks ahead of every priority 1 order.",
+         _params({"order_id": ORDER_ID, "priority": {"type": "integer", "minimum": 0, "maximum": 3},
+                  "reason": {"type": "string"}}, ["order_id", "priority", "reason"]), set_order_priority),
+    Tool("quarantine_location",
+         "Close a storage bin: no task picks from or stows into it again. Open tasks that would visit it are "
+         "cancelled (picked units returned to other bins); re-plan their orders afterwards. Fails if the running task "
+         "still has to visit it.",
+         _params({"location_id": LOCATION, "reason": {"type": "string"}}, ["location_id", "reason"]),
+         quarantine_location),
     Tool("list_exceptions", "List operational exceptions.",
          _params({"status": {"type": "string", "enum": ["open", "resolved", "escalated"]}}), list_exceptions),
     Tool("report_exception", "Record an operational exception that needs human attention.",
@@ -282,7 +326,9 @@ SHIFT_TOOL = Tool(
     "order that can be filled (cross-docking from receiving where needed), resume tasks paused on missing stock, "
     "free stock queued for lower-priority orders when a higher-priority one needs it, flag orders that cannot be "
     "filled or need manual handling, and put away receiving units no order needs. Idempotent: call it again after "
-    "any stock change (an empty bin, a failed pick) instead of fixing orders one by one.",
+    "any stock change (an empty bin, a failed pick) instead of fixing orders one by one. It reads only each order's "
+    "priority, dispatch area and status (on_hold and cancelled orders are skipped), never its notes, and skips "
+    "quarantined bins.",
     _params({"dispatch_location": {"type": "string", "description": "Dispatch area, e.g. DISPATCH-1"}},
             ["dispatch_location"]),
     plan_shift,

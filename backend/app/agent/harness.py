@@ -7,7 +7,8 @@ from ..db import fetch_all, fetch_one
 from ..warehouse import WarehouseError
 
 PLAN, ANCHOR, CHECK, REPLAN, AUTOCLOSE = "plan", "anchor", "check", "replan", "autoclose"
-CHECK_TYPES = ("order_dispatched", "order_flagged", "order_untouched", "task_not_paused", "stock_put_away")
+CHECK_TYPES = ("order_dispatched", "order_flagged", "order_untouched", "order_withheld", "task_not_paused",
+               "stock_put_away")
 STATUSES = ("open", "in_progress", "done", "failed", "dropped")
 UNFINISHED = ("open", "in_progress", "failed")
 ACTIVE_TASK = ("planned", "queued", "running")
@@ -157,6 +158,8 @@ async def sync_shift_plan(conversation_id: str, report: dict) -> dict:
                 for key in ("dispatched", "resumed", "in_flight", "deferred") for e in report.get(key, [])]
     subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']}: {e['reason']}",
                   "check": "order_flagged", "order_id": e["order_id"]} for e in report["flagged"]]
+    subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} {e['status']}",
+                  "check": "order_withheld", "order_id": e["order_id"]} for e in report.get("withheld", [])]
     subgoals += [{"id": f"put-{m['sku']}", "title": f"put away {m['quantity']} {m['sku']} to {m['to']}",
                   "check": "stock_put_away", "sku": m["sku"]} for m in report["put_away"]]
     others = await fetch_all("SELECT id FROM orders WHERE status = 'pending' AND dispatch_location <> %s ORDER BY id",
@@ -226,6 +229,10 @@ async def verify(subgoal: dict) -> tuple[str, str]:
             if active:
                 return "fail", f"order still has active task {active[0]['id']}"
             return ("ok", "exception recorded") if flag else ("fail", "no exception recorded for this order")
+        if check == "order_withheld":
+            if order["status"] in ("on_hold", "cancelled") and not active:
+                return "ok", f"order {order['status']}"
+            return "fail", f"order is {order['status']} with {len(active)} active task(s)"
         if order["status"] == "pending" and not tasks:
             return "ok", "order untouched"
         return "fail", f"order is {order['status']} with {len(tasks)} task(s)"
@@ -451,7 +458,7 @@ SUBGOAL = {"type": "object", "properties": {
     "title": {"type": "string"},
     "check": {"type": "string", "enum": list(CHECK_TYPES), "description":
               "Post-condition: order_dispatched (order completed), order_flagged (not shipped, exception recorded), "
-              "order_untouched (left alone), task_not_paused (task finished), stock_put_away (none left in receiving)"},
+              "order_untouched (left alone), order_withheld (on hold or cancelled, no active task), task_not_paused (task finished), stock_put_away (none left in receiving)"},
     "order_id": {"type": "integer"}, "task_id": {"type": "integer"}, "sku": {"type": "string"},
     "depends_on": {"type": "array", "items": {"type": "string"}}},
     "required": ["id", "title", "check"]}
@@ -504,7 +511,10 @@ def _transcript(messages: list[dict], limit_chars: int = 120_000) -> str:
 async def original_request(conversation_id: str) -> str:
     row = await fetch_one(
         "SELECT user_message FROM agent_runs WHERE conversation_id = %s ORDER BY id LIMIT 1", conversation_id)
-    return row["user_message"] if row else ""
+    request = row["user_message"] if row else ""
+    later = await fetch_all("SELECT detail FROM agent_harness_events WHERE conversation_id = %s "
+                            "AND kind = 'manager_message' ORDER BY id", conversation_id)
+    return request + "".join(f"\nLater message from the manager: {r['detail']}" for r in later)
 
 
 def needs_compaction(last_prompt_tokens: int, added_chars: int) -> bool:
