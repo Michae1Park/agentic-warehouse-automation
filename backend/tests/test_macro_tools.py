@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from app.agent import harness
+from app.agent.harness import decomposition
 from app.agent.loop import _call_tool
 from app.agent.tools import ToolContext, graph, macro, visible_tools
 from app.db import fetch_all, fetch_one
@@ -136,16 +136,16 @@ async def test_update_plan_create_starts_from_the_dock_orders(clean_db):
     await add_order(2, 2, {"SKU-1001": 1})
     await add_order(3, 1, {"SKU-1001": 1}, dock="DISPATCH-2")
 
-    await harness.update_plan(CONTEXT, "create", dispatch_location="DISPATCH-1",
+    await decomposition.update_plan(CONTEXT, "create", dispatch_location="DISPATCH-1",
                               subgoals=[{"id": "o2", "title": "hold per notes", "check": "order_withheld",
                                          "order_id": 2}])
 
-    plan = await harness.active_plan(CONVERSATION)
-    checks = {s["key"]: s["check_type"] for s in await harness.plan_subgoals(plan["id"])}
+    plan = await decomposition.active_plan(CONVERSATION)
+    checks = {s["key"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"])}
     assert {k: checks[k] for k in ("o1", "o2", "o3")} == {
         "o1": "order_dispatched", "o2": "order_withheld", "o3": "order_untouched"}
 
 
 async def test_execute_tools_wait_for_a_plan(clean_db):
-    assert "update_plan" in await harness.gate(CONVERSATION, "fulfill_orders")
-    assert await harness.gate(CONVERSATION, "get_shift_state") is None
+    assert "update_plan" in await decomposition.gate(CONVERSATION, "fulfill_orders")
+    assert await decomposition.gate(CONVERSATION, "get_shift_state") is None

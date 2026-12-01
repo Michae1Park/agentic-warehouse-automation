@@ -12,7 +12,8 @@ from ..config import settings
 from ..db import fetch_all, fetch_one
 from ..shift import Interrupted
 from ..warehouse import WarehouseError
-from . import guard, harness
+from . import guard
+from .harness import decomposition, feedback, memory, verification
 from .tools import TOOLS_BY_NAME, ToolContext, graph, visible_tools
 from .trace import Tracer
 
@@ -137,7 +138,7 @@ async def run_agent(conversation_id: str, user_message: str, robot_id: str | Non
 
 async def interject(conversation_id: str, content: str, robot_id: str | None = None) -> dict:
     _inbox[conversation_id].append(content)
-    await harness.log_event(conversation_id, "manager_message", content)
+    await memory.log_event(conversation_id, "manager_message", content)
     running = _locks[conversation_id].locked()
     _schedule_inbox(conversation_id, robot_id or settings.robot_ids[0])
     return {"queued": True, "delivered_into_active_run": running}
@@ -214,7 +215,7 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
 async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str, stats: dict) -> tuple[str, str]:
     conversation_id = ctx.conversation_id
     await _append(conversation_id, {"role": "user", "content": user_message}, run_id)
-    history, history_ids = await harness.history(conversation_id)
+    history, history_ids = await memory.history(conversation_id)
     messages, ids = [{"role": "system", "content": system_prompt()}, *history], [None, *history_ids]
     last_prompt, added_chars = 0, 0
     started_run = time.monotonic()
@@ -226,7 +227,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         ids.append(await _append(conversation_id, message, run_id))
         added_chars += len(str(message.get("content") or "")) + len(json.dumps(message.get("tool_calls") or []))
 
-    event = await harness.on_event(conversation_id, user_message)
+    event = await feedback.on_event(conversation_id, user_message)
     if event:
         await tracer.event("harness", "event_hint")
         await add({"role": "user", "content": event})
@@ -243,11 +244,11 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             reply = BUDGET_REPLY[budget].format(used=used, limit=limit)
             await add({"role": "assistant", "content": reply})
             return reply, budget
-        if harness.needs_compaction(last_prompt, added_chars):
+        if memory.needs_compaction(last_prompt, added_chars):
             async with tracer.span("harness", "compaction", messages=len(messages)):
-                messages, ids = await harness.compact(client, conversation_id, messages, ids)
+                messages, ids = await memory.compact(client, conversation_id, messages, ids)
             last_prompt, added_chars = 0, sum(len(str(m.get("content") or "")) for m in messages)
-        request = [*messages, {"role": "user", "content": await harness.plan_message(conversation_id)}]
+        request = [*messages, {"role": "user", "content": await decomposition.plan_message(conversation_id)}]
         async with tracer.span("llm", settings.llm_model, messages=len(request)) as span:
             started = time.perf_counter()
             response = await client.chat.completions.create(
@@ -281,7 +282,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             settings.sim_robot_paused = False
             if _inbox[conversation_id]:
                 continue
-            review = await harness.final_review(conversation_id)
+            review = await verification.final_review(conversation_id)
             if not review and _inbox[conversation_id]:
                 continue
             if not review:
@@ -297,7 +298,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             async with tracer.span("tool", name, arguments=_args(raw), tier=guard.tier(name)) as span:
                 outcome = await _guarded_call(ctx, run_id, tracer, span, name, raw)
                 if not span.attributes.get("blocked"):
-                    injection = await harness.after_tool(conversation_id, name, raw, outcome)
+                    injection = await feedback.after_tool(conversation_id, name, raw, outcome)
                     if injection:
                         injections.append(injection)
                 outcome, filtered = guard.wrap_outcome(outcome)
@@ -323,7 +324,7 @@ async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, nam
     if denied:
         span.attributes["blocked"] = "permission"
         return {"error": denied}
-    refusal = await harness.gate(ctx.conversation_id, name)
+    refusal = await decomposition.gate(ctx.conversation_id, name)
     if refusal:
         span.attributes["blocked"] = "harness_gate"
         return {"error": refusal}

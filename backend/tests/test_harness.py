@@ -1,7 +1,7 @@
 import pytest
 
 from app import warehouse
-from app.agent import harness
+from app.agent.harness import decomposition, verification
 from app.agent.tools import ToolContext
 from app.warehouse import WarehouseError
 
@@ -11,12 +11,12 @@ CONTEXT = ToolContext(CONVERSATION, ROBOT)
 
 
 async def check(**subgoal) -> str:
-    state, _ = await harness.verify({"order_id": None, "task_id": None, "sku": None, **subgoal})
+    state, _ = await verification.verify({"order_id": None, "task_id": None, "sku": None, **subgoal})
     return state
 
 
 async def make_plan(*subgoals: dict) -> None:
-    await harness.create_plan(CONTEXT, "ship DISPATCH-1", list(subgoals))
+    await decomposition.create_plan(CONTEXT, "ship DISPATCH-1", list(subgoals))
 
 
 async def test_order_dispatched_check_follows_the_task(executor):
@@ -36,7 +36,7 @@ async def test_order_dispatched_check_fails_on_a_paused_task(executor):
     await dispatch(1)
     await drain(executor)
 
-    state, reason = await harness.verify(
+    state, reason = await verification.verify(
         {"check_type": "order_dispatched", "order_id": 1, "task_id": None, "sku": None})
 
     assert state == "fail"
@@ -96,7 +96,7 @@ async def test_closing_a_subgoal_runs_its_check(clean_db):
     await add_order(1, 1, {"SKU-1001": 1})
     await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
 
-    reply = await harness.update_subgoal(CONTEXT, "o1", "done")
+    reply = await decomposition.update_subgoal(CONTEXT, "o1", "done")
 
     assert reply["check"] == "fail"
     assert reply["status"] == "open"
@@ -107,10 +107,10 @@ async def test_failed_check_forces_a_replan(clean_db):
     await add_order(1, 1, {"SKU-1001": 1})
     await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
 
-    reply = await harness.update_subgoal(CONTEXT, "o1", "done")
+    reply = await decomposition.update_subgoal(CONTEXT, "o1", "done")
 
     assert reply["replan"].startswith("[HARNESS REPLAN]")
-    assert (await harness.active_plan(CONVERSATION))["needs_revision"]
+    assert (await decomposition.active_plan(CONVERSATION))["needs_revision"]
 
 
 async def test_auto_close_closes_subgoals_whose_check_passes(executor):
@@ -122,8 +122,8 @@ async def test_auto_close_closes_subgoals_whose_check_passes(executor):
     await dispatch(1)
     await drain(executor)
 
-    await harness.auto_close((await harness.active_plan(CONVERSATION))["id"])
+    await verification.auto_close((await decomposition.active_plan(CONVERSATION))["id"])
 
-    statuses = {s["key"]: s["status"] for s in await harness.plan_subgoals(
-        (await harness.active_plan(CONVERSATION))["id"])}
+    statuses = {s["key"]: s["status"] for s in await decomposition.plan_subgoals(
+        (await decomposition.active_plan(CONVERSATION))["id"])}
     assert statuses == {"o1": "done", "o2": "open"}

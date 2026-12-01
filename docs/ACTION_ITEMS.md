@@ -9,8 +9,9 @@ Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools o
 - [x] 1. Drop ablation switches (H1–H4 flags, recipes, policies, allocator, preview, closeout, solvers); one final configuration
 - [x] 2. Tool registry and graph: `agent/tools/` package, micro groups opened on demand, `next_tools` on micro results
 - [x] 3. Macro tools: `get_shift_state`, `inspect_stock`, `fulfill_orders`, `change_order` (+ `release`, `set_dock`), `close_location`, `count_stock`, `move_stock`, `close_shift` (model-called), `report_exception`, `open_tools`; `update_plan` replaces the 4 plan tools; `plan_shift` removed as a tool
-- [ ] 4. Split `harness.py` into decomposition / memory / feedback / verification modules
-- [ ] 5. Prompts and tests updated for the new layout; smoke-run the agent on `judgment_messages`
+- [x] 4. Split `harness.py` into `agent/harness/{decomposition,memory,feedback,verification}.py`
+- [x] 5. Prompts (`general_rules`, `tools`, `harness_plan`, `policies`) and tests updated; 154 passed, ruff clean
+- [ ] Smoke-run the agent on `judgment_messages` (needs the local backend on :8010 restarted on the new code)
 
 ## Next — Shift Disruption Benchmark (2026-12-01)
 

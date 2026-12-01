@@ -47,9 +47,9 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 | Area | Feature | Where |
 |---|---|---|
-| **Agent** | Tool-calling loop on Qwen3.8-27B with 18 typed tools | `backend/app/agent/loop.py`, `tools.py` |
-| | Long-horizon harness: plan, anchor, completion check, replan | `agent/harness.py` |
-| | Priority allocator (`plan_shift`) and read-only `allocate_preview` | `agent/tools.py` |
+| **Agent** | Tool-calling loop on Qwen3.8-27B: 10 inspect/execute macro tools, micro tools opened on demand | `backend/app/agent/loop.py`, `agent/tools/` |
+| | Harness: decomposition, memory, feedback, verification | `agent/harness/` |
+| | Priority allocation behind `fulfill_orders` and `close_shift` | `shift.py` |
 | **Execution** | Persistent task state machine with retries, pauses and resume | `executor.py` |
 | | Cross-dock, reallocation, release and put-away of surplus | `warehouse.py` |
 | **Perception** | VLM bin checks, tote audit, language grounding | `perception.py` |

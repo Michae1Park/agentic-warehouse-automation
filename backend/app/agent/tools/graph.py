@@ -1,6 +1,6 @@
 from ...db import fetch_all
 from ...warehouse import WarehouseError
-from .. import harness
+from ..harness import memory
 from .micro import MICRO_TOOLS
 
 GROUPS: dict[str, list[str]] = {}
@@ -19,5 +19,5 @@ async def open_group(conversation_id: str, group: str) -> dict:
     if group not in GROUPS:
         raise WarehouseError(f"unknown tool group {group}; groups: {', '.join(GROUPS)}")
     if group not in await opened(conversation_id):
-        await harness.log_event(conversation_id, "tools_opened", group)
+        await memory.log_event(conversation_id, "tools_opened", group)
     return {"opened": group, "tools": GROUPS[group]}

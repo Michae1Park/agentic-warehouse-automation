@@ -49,7 +49,7 @@ Existing components, regrouped. ✚ = new or changed.
 | Tool use | Inspect → Execute tools ✚; tiers, approvals, injection sanitizing | `tools.py`, `shift.py`, `guard.py` |
 | Verification | Per-subgoal checks against the DB; final review before stopping; `close_shift` report ✚ | H3 (`verify`, `final_review`, `auto_close`) |
 
-**Code layout ✚:** `agent/harness.py` (592 lines, all categories) splits into `agent/harness/{decomposition,memory,feedback,verification}.py`; `agent/tools.py` into `agent/tools/{inspect,execute}.py` with the workflows in `shift.py`.
+**Code layout (implemented):** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers on tool failures, system events, stalls), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` (see Tool graph).
 
 ## Decisions (2026-12-01)
 

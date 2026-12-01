@@ -1,13 +1,12 @@
 from ... import shift, warehouse
 from ...db import fetch_all, fetch_one
 from ...warehouse import WarehouseError
-from .. import harness
+from ..harness import decomposition, verification
 from . import graph
 from .base import DOCK, LOCATION, ORDER_ID, PRODUCT, Tool, ToolContext, params
 from .micro import find_stock, get_location
 
 RECEIVING = "STAGING-1"
-WITHHELD = ("on_hold", "cancelled")
 
 
 async def get_shift_state(ctx: ToolContext, dispatch_location: str):
@@ -170,9 +169,9 @@ async def close_shift(ctx: ToolContext, dispatch_location: str):
                                          interrupt=ctx.interrupt, order_ids=touched)
     except shift.Interrupted:
         return {"interrupted": "a manager message arrived; handle it, then call close_shift again"}
-    plan = await harness.active_plan(ctx.conversation_id)
+    plan = await decomposition.active_plan(ctx.conversation_id)
     if plan:
-        await harness.auto_close(plan["id"])
+        await verification.auto_close(plan["id"])
     unhandled = await fetch_all(
         """SELECT o.id FROM orders o WHERE o.dispatch_location = %s AND o.status IN ('pending', 'in_progress')
              AND NOT EXISTS (SELECT 1 FROM exceptions e WHERE e.order_id = o.id AND e.status = 'open')

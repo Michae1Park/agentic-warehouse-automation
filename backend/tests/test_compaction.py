@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from app.agent import harness
+from app.agent.harness import memory
 from app.agent.loop import _append
 from app.config import settings
 from app.db import fetch_one
@@ -30,7 +30,7 @@ async def compacted_note() -> str:
         messages.append(message)
         ids.append(await _append(CONVERSATION, message))
 
-    compacted, _ = await harness.compact(FakeClient(), CONVERSATION, messages, ids)
+    compacted, _ = await memory.compact(FakeClient(), CONVERSATION, messages, ids)
 
     assert compacted[0]["content"] == "system"
     assert len(compacted) < len(messages)
@@ -48,7 +48,7 @@ async def test_reanchoring_restores_request_and_database_state(clean_db):
 async def test_trigger_override_takes_precedence_over_threshold(clean_db):
     settings.compaction_tokens = 8_000
     try:
-        assert harness.needs_compaction(8_000, 0)
-        assert not harness.needs_compaction(7_000, 0)
+        assert memory.needs_compaction(8_000, 0)
+        assert not memory.needs_compaction(7_000, 0)
     finally:
         settings.compaction_tokens = None
