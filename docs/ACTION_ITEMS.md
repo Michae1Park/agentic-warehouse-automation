@@ -10,8 +10,9 @@ Narrative for `docs/LONG_HORIZON_EVALUATION.md`: the VLM (Qwen3.8-27B) is the se
 - [x] Judgment scenarios where the deciding fact is only in natural language: `judgment_target` (dock named by description), `judgment_notes` (hold, ship-together, urgent notes plus distractors), `judgment_messages` (mid-shift manager message: cancel an order, close a bin, escalate an order)
 - [x] Tools to act on them: `hold_order`, `cancel_order`, `set_order_priority`, `quarantine_location`, `list_dispatch_areas`; mid-shift messages via `/interject`; the closer yields to them
 - [x] Scoring: the six shift checks with the scenario's correct answer applied, plus per-scenario checks and invariants (stock conserved, exact shipments, tote empty)
-- [ ] Solver-only replay (`backend/tests/test_judgment_replay.py`): the hard-coded workflow fails every judgment check on all 10 seeds; the rule-ified control (decisions entered as data) passes everything
-- [ ] Agent run: `full-pol-close-auto`, 10 trials per scenario (`eval/results/judgment/`)
+- [x] Solver-only replay (`backend/tests/test_judgment_replay.py`): the hard-coded workflow fails each scenario on all 10 seeds; the rule-ified control passes everything. Fixed two closer bugs on the way (stopped with tasks queued; closed docks one at a time)
+- [x] Agent run (`full-pol-close-auto`, n = 10): `judgment_target` 10/10, `judgment_notes` 0/10 (never reads the notes)
+- [ ] `judgment_messages` on v5 (2/2 smoke trials passed on earlier code); `stress_xl` v5 rerun (stopped after 1/1)
 
 **2. Long horizon: find where it fails**
 - [x] `stress_xl` Stage 1: general agent and full harness pass 1/10; priority allocation fails 7–9/10
@@ -23,7 +24,7 @@ Narrative for `docs/LONG_HORIZON_EVALUATION.md`: the VLM (Qwen3.8-27B) is the se
 
 **4. Keep iterating; record what still fails as a limitation**
 - [x] Thinking budget (≤128, ≤256): no gain, 1.7× slower
-- [ ] For each remaining judgment failure: try prompt policy, tool descriptions, harness settings; record what still fails under Limitations
+- [ ] `judgment_notes`: `plan_shift` reports the notes it skipped; a policy to read notes before planning; thinking mode. Record what still fails under Limitations
 
 **5. Note only: alternatives not pursued**
 - Combining the VLM with a classical planner (PDDL/HTN) or a CP-SAT allocator could be tried; not planned

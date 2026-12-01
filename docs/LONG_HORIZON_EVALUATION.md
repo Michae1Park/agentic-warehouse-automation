@@ -33,6 +33,7 @@ The model is `Qwen3.8-27B`, which serves as both the agent and the vision model.
 4. **Rule-bound allocation plus deterministic closeout solves the shift.** Moving priority allocation into a unit-tested solver (`plan_shift`) and closing late-arriving receiving stock in code pushes full-shift completion to **100% (10/10)** in **17 tool calls** and **2.5 minutes**.
 5. **Domain solvers need deterministic replay tests, not just LLM evals.** Replaying shifts with the solvers alone (no LLM) exposed two subtle stock-holdback bugs that end-to-end agent runs only surfaced as rare, hard-to-attribute priority misses.
 6. **On `stress_xl`, the deterministic layer carries the score, so Step 1 adds scenarios where it cannot.** `plan_shift` and the shift closer alone pass all six checks on every seed, because every deciding fact is a database field. The judgment scenarios put the deciding fact only in natural language (a dock description, order notes, a mid-shift manager message); there, the hard-coded workflow fails by construction and the VLM has to carry the decision.
+7. **At the boundary, the VLM reads text it is given but does not go looking for it.** On `judgment_target` it grounds the request to the right dock 10/10, where the hard-coded workflow fails 10/10. On `judgment_notes` it fails 0/10: it never opens the order notes. Long-horizon failures (Step 2) come from compounding error and changing state; this one comes from information gathering.
 
 > **Core Design Rule:** Let the LLM handle ambiguous intent and unexpected physical exceptions. Anything with a single correct answer given current state and a business rule belongs in deterministic, unit-tested code.
 
@@ -85,13 +86,33 @@ On `stress_xl` the hard-coded workflow (`plan_shift` + shift closer, no VLM) pas
 
 ### Results
 
-*Code: v5. Runs in progress; numbers are filled in once all 10 trials per scenario finish.*
+*Code: v5. VLM rows: `full-pol-close-auto`, $n = 10$ per scenario (`eval/results/judgment/`). No-VLM rows: deterministic replay, seeds 0–9.*
 
-| Scenario | Hard-coded workflow (no VLM) | Rule-ified control (no VLM) | VLM agent (`full-pol-close-auto`) |
-| --- | --- | --- | --- |
-| `judgment_target` | pending | pending | pending |
-| `judgment_notes` | pending | pending | pending |
-| `judgment_messages` | pending | pending | pending |
+| Scenario | Hard-coded workflow (no VLM) | Rule-ified control (no VLM) | VLM agent | Avg. tool calls | Avg. shift time |
+| --- | --- | --- | --- | --- | --- |
+| `judgment_target` | 0/10 | 10/10 | **10/10** | 27 | 3.1 min |
+| `judgment_notes` | 0/10 | 10/10 | **0/10** | 18 | 3.1 min |
+| `judgment_messages` | 0/10 | 10/10 | not run on v5 | — | — |
+
+Per-check failures of the hard-coded workflow (seeds failing each check, out of 10):
+
+| Scenario | Judgment check | Fails |
+| --- | --- | --- |
+| `judgment_target` | Other dock untouched | 10 |
+| `judgment_notes` | Held order not shipped | 10 |
+| | Ship-together order not shipped without its partner | 10 |
+| | Urgent order shipped | 10 |
+| `judgment_messages` | Cancelled order not shipped | 9 (on one seed the solver gave the order's stock to another order and never shipped it) |
+| | No pick from the closed bin after the message | 10 |
+| | Escalated order shipped | 10 |
+
+**`judgment_target`: the VLM fills the gap.** On every seed it resolved the dock from its description, including the held-out phrasing (seeds 5–9, "FastFreight is pulling out soon"), and passed all checks and invariants. The hard-coded workflow, with no way to read which dock is meant, ships both docks and fails every seed.
+
+**`judgment_notes`: the VLM fails like the hard-coded workflow, for the same reason.** In all 10 trials it called `plan_shift` without reading the order notes, so it shipped the held order and the ship-together order and left the urgent order short. When the harness review sent it back to specific orders, it read only those orders' notes. This is a failure to gather information, not to interpret it: the notes were never in its context. All invariants held.
+
+**`judgment_messages`: not measured on v5.** Two smoke trials on earlier code passed every check: the VLM cancelled, quarantined and escalated on its first turn after the message. The v5 run was stopped before this scenario; its replay rows are complete.
+
+**What the no-VLM rows establish.** That the hard-coded workflow fails is largely by construction, since it cannot read text. The replay's value is elsewhere: it confirmed that no structured field leaks the answer (early versions let the solver pass checks by luck, e.g. a target order that was short anyway), and the control confirmed every scenario is solvable and correctly scored once the decision is entered as data. Building it surfaced two shift-closer bugs, fixed in v5: the closer stopped while tasks were still queued, and it closed docks one at a time although one robot serves both.
 
 ## Step 2: Long Horizon, Where the General Agent Fails
 
@@ -209,11 +230,11 @@ Each remaining failure gets several attempts with different settings before it i
 | --- | --- | --- |
 | Reasoning depth | Thinking mode, ≤128 and ≤256 tokens per call | No check moved beyond noise; 1.7× slower ([Step 2](#failure-analysis--testing-reasoning-tokens)) |
 | Harness size | Lean harness (`H1`, `H2`, `H5`) vs full | 9/10 vs 10/10 on `stress_xl`, within noise |
-| Judgment scenarios | Prompt policy, tool descriptions, harness settings | Pending Step 1 results |
+| Judgment scenarios | Prompt policy (notes and manager messages are requirements), tool descriptions (`plan_shift` states it never reads notes), full harness | `judgment_target` 10/10; `judgment_notes` 0/10. Not yet tried for notes: `plan_shift` reporting the notes it skipped, a policy to read notes before planning, thinking mode |
 
 **Limitations so far:**
 - On `stress_xl`, the VLM does not allocate scarce stock by priority on its own (7–9 of 10 trials fail). A tool does it instead.
-- Judgment-scenario limitations are recorded here once Step 1's runs and follow-up attempts finish.
+- On `judgment_notes`, the VLM does not look for instructions it is not shown (0/10). When `plan_shift` covers the whole request, the VLM treats calling it as the entire job. The attempts listed above have not been run, so this is an open limitation, not a final one.
 
 ## Step 5: Alternatives Not Pursued
 
@@ -250,7 +271,7 @@ Each results table names the code version it ran on. A version changes only when
 | **v1** | before `3fa6b21` | 2026-11-30 | Original `plan_shift`, before the preemption gating and the tool-dispatch fix | `Baseline + plan_shift` (`xl_allocator/pol-alloc`); not rerun |
 | **v2** | `e0301f6` | 2026-11-30 | Tool-dispatch fix: the allocator variant of `reallocate_pick` becomes callable | `Full harness + plan_shift` (`xl_allocator/full-pol-alloc-auto`); thinking runs (`xl_thinking/`) |
 | **v3** | `b2f3de4` | 2026-12-01 | Shift closer, including the fix for waiting on a queue blocked by a paused task | Lean harness and full harness with the closer (`xl_closer/`) |
-| **v5** | pending | 2026-12-01 | Judgment scenarios; order notes, holds, cancellations, priority changes and bin quarantine; mid-shift manager messages (closer yields to them, re-anchoring keeps them); invariant checks | Step 1 (`eval/results/judgment/`); judgment replay (`backend/tests/test_judgment_replay.py`); `stress_xl` rerun |
+| **v5** | `6825aa0` | 2026-12-01 | Judgment scenarios; order notes, holds, cancellations, priority changes and bin quarantine; mid-shift manager messages (closer yields to them, re-anchoring keeps them); invariant checks; closer waits until no task is open and closes all docks together | Step 1 (`eval/results/judgment/`); judgment replay (`backend/tests/test_judgment_replay.py`); `stress_xl` rerun stopped after 1 trial (1/1 pass), so the v4 row stands |
 | **v4** | `c1248f6` | 2026-12-01 | `plan_shift` split into `read_state` / `decide` / `apply`; unstarted tasks kept unless needed; lower priorities wait on unpicked higher-priority units; closer waits fixed; no-LLM replay test | Final system (`xl_refactor_v3/`); no-LLM replay (`backend/tests/test_shift_replay.py`) |
 
 **Rerun policy:** a new version reruns only the current rows: the no-LLM replay (free) and the final system (one 10-trial run). Earlier rows stay on their version.
