@@ -26,6 +26,7 @@ CONFIGS = {
     "pol": [], "pol-alloc": [], "full-pol": ["plan", "anchor", "check", "replan"],
     "full-pol-alloc": ["plan", "anchor", "check", "replan"],
     "full-pol-alloc-auto": ["plan", "anchor", "check", "replan", "autoclose"],
+    "h125-pol-close": ["plan", "anchor", "autoclose"],
     "full-pol-preview": ["plan", "anchor", "check", "replan"],
 }
 FULL = CONFIGS["full-pol-alloc-auto"]
@@ -35,6 +36,7 @@ for component in FULL:
 FEATURES = {
     "pol": {"policies"}, "pol-alloc": {"policies", "allocator"}, "full-pol": {"policies"},
     "full-pol-alloc": {"policies", "allocator"}, "full-pol-alloc-auto": {"policies", "allocator"},
+    "h125-pol-close": {"policies", "allocator", "closeout"},
     "full-pol-preview": {"policies", "preview"},
     "full-pol-auto": {"policies"},
     **{f"full-no-{component}": {"policies"} for component in FULL},
@@ -280,6 +282,7 @@ def main() -> None:
                                                      "agent_policies": "policies" in FEATURES.get(variant, set()),
                                                      "agent_allocator": "allocator" in FEATURES.get(variant, set()),
                                                      "agent_preview": "preview" in FEATURES.get(variant, set()),
+                                                     "agent_closeout": "closeout" in FEATURES.get(variant, set()),
                                                      "agent_temperature": args.temperature,
                                                      "agent_approval_tiers": [], "llm_thinking": args.thinking,
                                                      "llm_thinking_budget": args.thinking_budget,
