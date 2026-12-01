@@ -223,3 +223,22 @@ async def test_paused_lower_priority_order_cannot_take_stock_a_higher_priority_o
     assert await order_status(1) == "completed"
     assert await order_status(2) == "pending"
     assert "stock_shortage" in await flags(2)
+
+
+async def test_returning_picks_does_not_wait_behind_another_paused_task(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1, "B-01-1": 1})
+    await set_stock("SKU-1002", {"A-02-1": 1})
+    hide("B-01-1", "SKU-1001")
+    hide("A-02-1", "SKU-1002")
+    await add_order(1, 2, {"SKU-1001": 2})
+    await add_order(2, 1, {"SKU-1002": 1})
+    await dispatch(1)
+    await drain(executor)
+    await dispatch(2)
+    await drain(executor)
+
+    report = await asyncio.wait_for(close(executor), timeout=60)
+
+    assert report["rounds"] >= 1
+    assert await order_status(1) == "pending"
+    assert await order_status(2) == "pending"

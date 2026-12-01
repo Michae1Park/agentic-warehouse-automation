@@ -262,14 +262,19 @@ async def _return_picks(task_id: int, order_id: int, robot_id: str, conversation
     return task_id
 
 
-async def _wait(task_ids: list[int], timeout_s: float = 600) -> None:
+BLOCKING = """t.status = 'running' OR (t.status = 'queued' AND NOT EXISTS (
+    SELECT 1 FROM tasks paused WHERE paused.robot_id = t.robot_id AND paused.status = 'planned'
+      AND paused.error LIKE 'item_not_found%%' AND paused.id < t.id))"""
+
+
+async def _wait(task_ids: list[int] | None = None, timeout_s: float = 900) -> None:
     deadline = asyncio.get_running_loop().time() + timeout_s
     while asyncio.get_running_loop().time() < deadline:
-        if not await fetch_one("SELECT id FROM tasks WHERE id = ANY(%s) AND status IN ('queued', 'running') LIMIT 1",
-                               task_ids):
+        if not await fetch_one(f"SELECT id FROM tasks t WHERE ({BLOCKING}) AND (%s::int[] IS NULL OR t.id = ANY(%s)) "
+                               "LIMIT 1", task_ids, task_ids):
             return
         await asyncio.sleep(0.5)
-    raise WarehouseError(f"returning picked units (tasks {task_ids}) did not finish in time")
+    raise WarehouseError(f"tasks {task_ids or 'in the queue'} did not finish in time")
 
 
 def _entry(order: Order) -> dict:
@@ -379,18 +384,6 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
     return report
 
 
-async def _wait_idle(timeout_s: float = 900) -> None:
-    deadline = asyncio.get_running_loop().time() + timeout_s
-    while asyncio.get_running_loop().time() < deadline:
-        if not await fetch_one(
-                """SELECT id FROM tasks t WHERE t.status = 'running' OR (t.status = 'queued' AND NOT EXISTS (
-                       SELECT 1 FROM tasks paused WHERE paused.robot_id = t.robot_id AND paused.status = 'planned'
-                         AND paused.error LIKE 'item_not_found%%' AND paused.id < t.id)) LIMIT 1"""):
-            return
-        await asyncio.sleep(0.5)
-    raise WarehouseError("tasks did not finish before closing the shift")
-
-
 async def _withdraw_stale_shortages(dock: str) -> list[int]:
     rows = await fetch_all(
         """UPDATE exceptions e SET status = 'resolved', resolved_at = now(),
@@ -403,13 +396,13 @@ async def _withdraw_stale_shortages(dock: str) -> list[int]:
 async def close_shift(dock: str, robot_id: str, conversation_id: str | None, rounds: int = 5) -> dict:
     closing = {"dock": dock, "rounds": 0, "dispatched": [], "resumed": [], "flagged": [], "put_away": []}
     for _ in range(rounds):
-        await _wait_idle()
+        await _wait()
         report = await plan_shift(dock, robot_id, conversation_id)
         closing["rounds"] += 1
         for key in ("dispatched", "resumed", "flagged", "put_away"):
             closing[key] += report[key]
         if not (report["dispatched"] or report["resumed"] or report["put_away"] or report["deferred"]):
             break
-    await _wait_idle()
+    await _wait()
     closing["withdrawn_shortages"] = await _withdraw_stale_shortages(dock)
     return closing
