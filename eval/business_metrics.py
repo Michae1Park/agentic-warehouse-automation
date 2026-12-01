@@ -10,7 +10,7 @@ RUNS = {
     "Full harness + plan_shift": "xl_allocator/full-pol-alloc-auto",
     "H1, H2, H5 + plan_shift + shift closer": "xl_closer/h125-pol-close",
     "Full harness + plan_shift + shift closer": "xl_closer/full-pol-close-auto",
-    "Full harness + plan_shift + shift closer (new code)": "xl_refactor/full-pol-close-auto",
+    "Full harness + plan_shift + shift closer (new code)": "xl_refactor_v3/full-pol-close-auto",
 }
 ORDER_FLAGS = ("stock_shortage", "manual_handling")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
