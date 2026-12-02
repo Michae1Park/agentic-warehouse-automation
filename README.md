@@ -62,10 +62,10 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 | **Security** | Tool permission tiers: read, plan, actuate, destructive | `agent/guard.py` |
 | | Operator approval card for destructive tools (cancel, release) | `AGENT_APPROVAL_TIERS` |
 | | Prompt-injection defense: data wrapping, instruction filter, security rule | `agent/guard.py` |
-| | Prompt-injection eval: planted instructions in order and exception text | `eval/injection_eval.py` |
+| | Prompt-injection eval: planted instructions in order and exception text | `poisoned-record` case in `eval/benchmark.py` (v1 eval archived) |
 | **Durability** | Event outbox: task-finished events survive a crash | `agent_outbox` |
-| | Interrupted runs resume after a restart | `loop.recover()`, `eval/durability_eval.py` |
-| **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py`, `agent_eval.py --cases` |
+| | Interrupted runs resume after a restart | `loop.recover()` (v1 crash test archived) |
+| **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py` |
 
 </details>
 
