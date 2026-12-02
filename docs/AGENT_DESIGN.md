@@ -1,4 +1,4 @@
-# Agent Design (proposal)
+# Agent Design
 
 ## Compass
 
@@ -12,68 +12,100 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | 4 | Execute and observe | Tool use + iterative execution and feedback |
 | 5 | Continue, revise or recover | Verification + iterative execution and feedback |
 
-## Tools: Inspect → Execute
+## Tools v2: one tool, one task (planned)
 
-**Today:** 24 micro tools + 4 plan tools + `plan_shift` (one monolith that decides *and* acts on every order) + `allocate_preview` + `close_shift` (run by the loop, not the model). The LLM either micro-manages task ids or hands the whole shift to a black box that never reads notes.
+**Why:** v1 exposed 10 macro tools plus 20 micro tools opened on demand through a tool graph. The micro tools were steps (`plan_fulfillment → dispatch_task → wait_for_task → reallocate_pick`), not tasks, so the model had to chain them, and every job had two ways to do it. v2 follows "one tool, one task" with 2–4 coarse workflow tools per domain. Micro steps run inside the tools, never in front of the model.
 
-**Proposal:** 9 tools in 3 groups. Inspect tools are read-only and compact. Execute tools are hard-coded workflows: fixed steps, retries and rollback in code, compact result back. The model decides *what* and *which orders*; the code decides *how*.
+| Domain | Tool | One task | Internal steps (not exposed) | Schema |
+|---|---|---|---|---|
+| Shift | `get_shift_state(dock)` | Read one dock: orders (priority, notes, flags, task, lines), allocation, receiving surplus, docks | list/get orders, docks, exceptions, task status, `allocate_preview` | Read |
+| Shift | `close_shift(dock, timeout_s?)` | Finish a dock | wait, re-plan rounds, put away, withdraw stale shortages | Envelope + `phases` |
+| Orders | `fulfill_orders(dock, order_ids)` | Ship the named orders by priority | plan, dispatch, clear blocker, reallocate, release, preempt unstarted lower priority, flag | Envelope |
+| Orders | `change_order(order_id, action, reason, …)` | Change one order: hold, release, cancel, set_priority, set_dock | release tasks, return picked units | Envelope |
+| Orders | `report_exception(type, message, order_id?)` | Escalate to a human | — | `{exception_id}` |
+| Inventory | `inspect_stock(sku \| location \| aisle)` | Read stock | find stock, get location | Read |
+| Inventory | `count_stock(location_ids \| aisle, timeout_s?)` | Cycle-count and correct records | plan inspection, dispatch, wait | Envelope |
+| Inventory | `move_stock(sku, from, qty, to?, timeout_s?)` | Move units (put-away, return misplaced) | pick target bin, plan relocation, dispatch, wait | Envelope |
+| Inventory | `close_location(location_id, reason)` | Quarantine a bin | release tasks that visit it, return picked units | Envelope |
+| Plan | `update_plan(action, …)` | Write or revise the plan | — (harness) | Plan |
 
-| Group | Tool | Replaces | Inside the code |
-|---|---|---|---|
-| Inspect | `get_shift_state(dock)` | `list_orders`, `get_order`, `list_dispatch_areas`, `allocate_preview`, `list_exceptions`, `get_task_status`, `get_robot_status` | Orders with priority, status, **notes**, flags, open tasks; proposed allocation (fill / short / manual / in flight); receiving surplus |
-| Inspect | `inspect_stock(sku \| location \| aisle)` | `find_stock`, `get_location`, `find_empty_bins` | DB view; marks quarantined bins |
-| Execute | `fulfill_orders(dock, order_ids)` | `plan_fulfillment`, `dispatch_task`, `reallocate_pick`, `clear_blocker`, `release_task`, `cancel_task`, `wait_for_task`, `plan_shift` | Allocate by priority for the given orders only; cross-dock; preempt lower priority; dispatch; on `item_not_found` reallocate; on `blocked` push; on grasp failure retry; flag what can't be filled. Returns per-order outcome |
-| Execute | `change_order(order_id, action, reason, value?)` | `hold_order`, `cancel_order`, `set_order_priority` | `hold` / `release` / `cancel` / `set_priority` / `set_dock`; cancels open tasks and returns picked units in one transaction |
-| Execute | `close_location(location_id, reason)` | `quarantine_location` | Quarantine; cancel tasks that visit it; return picked units; list orders to re-fulfill |
-| Execute | `count_stock(locations \| aisle)` | `inspect_inventory` (+ wait) | Cycle count, correct records, return discrepancies |
-| Execute | `move_stock(sku, from, to, qty)` | `relocate_stock`, `replenish_stock` | Move and wait; default target = bin already holding the SKU |
-| Execute | `close_shift(dock)` | loop-run closer | Wait for in-flight work, put away receiving surplus, flag remaining shortages, return final report |
-| Record | `report_exception(type, message, order_id?)` | same | — |
+Removed: `open_tools`, the tool graph (`graph.py`), `Tool.group` / `Tool.next`, `needs_decision`. `micro.py` keeps plain helpers only.
 
-Plan tools (`create_plan`, `add_subgoals`, `update_subgoal`, `get_plan`) become one `update_plan(...)`; the plan is shown to the model every turn, so `get_plan` goes.
+### Result envelope (tools that change state)
 
-**Boundary rules**
-- Execute tools act only on what the model names (`order_ids`, `location_id`). No tool acts on "every order".
-- Known recovery (retry, reallocate, push, rollback) lives in code. Only unknown cases come back to the model as `needs_decision` with options.
-- Results are compact: per-order outcome + ids; no raw step lists.
+```json
+{ "status": "ok | partial | blocked | timeout | interrupted",
+  "items":   [{"id": 1042, "outcome": "dispatched", "reason": null,
+               "changes": {"task_ids": [88], "cancelled_task_ids": [], "returned_units": {}}}],
+  "pending": {"task_ids": [], "blockers": [{"code": "short_stock", "item": 1050, "detail": "SKU-1007 short 2"}]} }
+```
+
+- Side effects sit under the item that caused them (`preempted` under the order that took the stock).
+- Items are applied one at a time; every listed item is already applied, unlisted items were never touched.
+- `close_shift` adds `phases: {robot_wait, orders, put_away, leftovers}`, each `done | timeout | pending`.
+- `update_plan` keeps its own schema (`plan_id`, subgoals, validation, `check`). Domain tools never write the plan; `update_plan` never changes the warehouse.
+
+### Reason codes
+
+| Code | Meaning | Next step |
+|---|---|---|
+| `short_stock` | Not enough supply after higher-priority orders | Flag (`order_flagged`), or wait for stock |
+| `manual_only` | Line not robot-pickable | Flag |
+| `not_open` | Order on hold, cancelled, completed or missing | Revise the plan |
+| `wrong_dock` | Order belongs to another dock | Revise the plan |
+| `waits_for_higher_priority` | Deferred until higher-priority picks of the same stock confirm | Call again later |
+| `task_running` | The robot is working on it | Wait for the `[SYSTEM EVENT]`, call again |
+| `approval_denied` | Operator refused | Report; never retry |
+| `robot_fault` | Task failed after executor retries | Call again once, then escalate |
+| `no_bin` | No bin to put the units in | Escalate |
+
+### Status → next step
+
+| `status` | Meaning | Next step |
+|---|---|---|
+| `ok` | Everything applied | Continue |
+| `partial` | Some items applied, others blocked | Handle each blocker by code |
+| `blocked` | Nothing applied | `update_plan` or `report_exception`; never repeat the same call |
+| `timeout` | Started, still running | Wait for the `[SYSTEM EVENT]` on `pending.task_ids`, or call again |
+| `interrupted` | A manager message arrived | Handle it, then call again |
+
+The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision` (replacing the hard-coded `STOCK_TOOLS` list), so the next robot action goes through `update_plan`.
+
+### Idempotency
+
+| Tool | Calling again |
+|---|---|
+| `fulfill_orders` | Re-derived from the DB: orders in flight are reported, not dispatched again |
+| `close_shift` | Resumes: re-derives every phase from the DB, finished phases are no-ops |
+| `count_stock`, `move_stock` | With the same args while a matching task is open, returns that task instead of starting another |
+| `change_order`, `close_location` | No-op `ok` when the order or bin is already in the target state |
+
+### Approval
+
+- Checked before anything changes, for the whole call, from the arguments: `change_order` hold/cancel on an order with picked units, and `close_location` on a bin with open tasks. Other calls run without approval.
+- Approved: runs once. Denied or expired: `blocked` + `approval_denied`, nothing changed.
+- `fulfill_orders` never needs approval mid-workflow: it only preempts unstarted lower-priority tasks (nothing picked yet).
+
+### Tracing
+
+Each internal step is a child span under the tool span (`Tracer`), with timings and errors. Engineers read the trace; the model reads only the envelope.
 
 ## Harness components by category
 
-Existing components, regrouped. ✚ = new or changed.
+| Category | Components |
+|---|---|
+| Task decomposition | Plan with one subgoal per order or chore and a check type; `update_plan create` with a dock starts from the allocation; gate on robot tools |
+| Persistent state and memory | Original request + plan + state snapshot re-injected after compaction; conversation history and outbox in Postgres; manager messages kept through compaction |
+| Iterative execution and feedback | Agent loop; tool results; system events and manager messages; `partial` / `blocked` results, failed checks and stalls force a plan revision |
+| Tool use | 10 coarse tools in 4 domains; tiers, approvals, injection sanitizing |
+| Verification | Per-subgoal checks against the DB; auto-close; final review before stopping |
 
-| Category | Components | Today |
-|---|---|---|
-| Task decomposition | Plan with one subgoal per order or chore and a check type; plan derived from `get_shift_state` ✚ | H1 (`create_plan`, `add_subgoals`, `update_subgoal`, `sync_shift_plan`, `gate`) |
-| Persistent state and memory | Original request + plan + state snapshot re-injected each turn; compaction; conversation history and outbox in Postgres; manager messages kept through compaction | H2 (`plan_message`, `state_snapshot`, `compact`, `original_request`, `history`) |
-| Iterative execution and feedback | Agent loop; tool results; system events (paused task, stock change) and manager messages trigger a plan revision; stall detection | H4 (`trigger`, `after_tool`, `on_event`, `_stalled`), `/interject` inbox |
-| Tool use | Inspect → Execute tools ✚; tiers, approvals, injection sanitizing | `tools.py`, `shift.py`, `guard.py` |
-| Verification | Per-subgoal checks against the DB; final review before stopping; `close_shift` report ✚ | H3 (`verify`, `final_review`, `auto_close`) |
+**Code layout:** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` — `base.py` (Tool, envelope helpers), `shift_tools.py`, `order_tools.py`, `inventory_tools.py`, `micro.py` (internal helpers).
 
-**Code layout (implemented):** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers on tool failures, system events, stalls), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` (see Tool graph).
+## Decisions
 
-## Decisions (2026-12-01)
-
-- Micro tools stay available, expanded on demand through the tool graph (below)
-- `change_order` gains `release` and `set_dock`
-- Ablation switches dropped (H1–H4 flags, `agent_recipes`, `agent_policies`, `agent_allocator`, `agent_preview`); one final configuration
-- `close_shift` is called by the model; verification blocks finishing while subgoals are open and points to `close_shift`
-- Plan gate kept: execute tools (macro and micro) refuse until a plan exists and while an event requires a revision
-
-## Tool graph (implemented)
-
-Code: `backend/app/agent/tools/` — `base.py` (Tool with `group` and `next`), `macro.py`, `micro.py`, `graph.py`. The model always sees 10 macros + `update_plan`; a micro group is added when it is opened and stays for the conversation (the list only grows, so prompt caching holds).
-
-| Macro (always visible) | Micro group (on demand) | Micro order (`next`) |
-|---|---|---|
-| `get_shift_state`, `report_exception` | `orders` | `list_orders`, `get_order`, `list_dispatch_areas`, `list_exceptions`, `get_robot_status` |
-| `inspect_stock` | `stock` | `find_stock`, `get_location`, `find_empty_bins` → `relocate_stock` |
-| `fulfill_orders` | `fulfillment` | `plan_fulfillment` → `dispatch_task` → `wait_for_task` / `get_task_status` → `reallocate_pick` \| `clear_blocker` \| `release_task`; `cancel_task` |
-| `count_stock`, `move_stock` | `inventory` | `inspect_inventory` / `relocate_stock` / `replenish_stock` → `dispatch_task` |
-| `change_order`, `close_location`, `close_shift`, `open_tools` | — | — |
-
-- `hold_order`, `cancel_order`, `set_order_priority`, `quarantine_location` were dropped: `change_order` and `close_location` do exactly the same
-- `create_plan`, `add_subgoals`, `update_subgoal`, `get_plan` merged into `update_plan(action=create|add|update)`; `create` with `dispatch_location` starts from one subgoal per order (checks from the allocation) that the model overrides
-- Calling a micro tool opens its group; each micro result carries `next_tools`
-- `fulfill_orders` returns `needs_decision` for named orders it could not place and opens `fulfillment`
-- `close_shift` only re-plans orders already started; it lists open orders that are neither shipped nor flagged
-- Plan gate covers every execute tool (macro and micro)
+- 2026-12-01: ablation switches dropped; one final configuration
+- 2026-12-01: `close_shift` is called by the model; verification blocks finishing while subgoals are open
+- 2026-12-01: plan gate on every robot tool until a plan exists and while an event requires a revision
+- 2026-12-02: micro tier and tool graph removed from the model; one tool per task, 2–4 per domain
+- 2026-12-02: structured envelope with per-item changes, reason codes, status-driven replanning, idempotent re-calls, argument-aware approval, internal steps as child spans

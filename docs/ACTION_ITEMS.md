@@ -11,7 +11,18 @@ Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools o
 - [x] 3. Macro tools: `get_shift_state`, `inspect_stock`, `fulfill_orders`, `change_order` (+ `release`, `set_dock`), `close_location`, `count_stock`, `move_stock`, `close_shift` (model-called), `report_exception`, `open_tools`; `update_plan` replaces the 4 plan tools; `plan_shift` removed as a tool
 - [x] 4. Split `harness.py` into `agent/harness/{decomposition,memory,feedback,verification}.py`
 - [x] 5. Prompts (`general_rules`, `tools`, `harness_plan`, `policies`) and tests updated; 154 passed, ruff clean
-- [ ] Smoke-run the agent on `judgment_messages` (needs the local backend on :8010 restarted on the new code)
+
+## Now — Tools v2: one tool, one task (2026-12-02)
+
+Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro tools become internal steps.
+
+- [ ] 1. Remove the micro tier from the model: `open_tools`, `graph.py`, `Tool.group`/`next`, `needs_decision`; tools split by domain
+- [ ] 2. Result envelope with per-item changes and reason codes on every tool that changes state
+- [ ] 3. Bounded waits (`timeout_s`) for `count_stock`, `move_stock`, `close_shift`; `close_shift` phases
+- [ ] 4. Idempotent re-calls; argument-aware approval checked before any change
+- [ ] 5. `partial` / `blocked` drive `needs_revision`; internal steps traced as child spans
+- [ ] 6. Failure-path tests: shortage + preemption, phantom stock, timeout, cancel mid-pick, quarantine in use, approval denied, repeated calls
+- [ ] 7. Prompts and docs updated
 
 ## Next — Shift Disruption Benchmark (2026-12-01)
 
