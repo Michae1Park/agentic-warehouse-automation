@@ -497,12 +497,32 @@ async def _withdraw_stale_shortages(dock: str) -> list[int]:
     return sorted({r["order_id"] for r in rows})
 
 
+class ShiftTimeout(WarehouseError):
+    def __init__(self, closing: dict):
+        super().__init__("shift close did not finish in time")
+        self.closing = closing
+
+
 async def close_shift(docks: str | list[str], robot_id: str, conversation_id: str | None, rounds: int = 20,
-                      interrupt: Interrupt = None, order_ids: list[int] | None = None) -> dict:
+                      interrupt: Interrupt = None, order_ids: list[int] | None = None,
+                      timeout_s: float | None = None) -> dict:
     docks = [docks] if isinstance(docks, str) else docks
     closing = {"docks": docks, "rounds": 0, "dispatched": [], "resumed": [], "flagged": [], "put_away": []}
+    deadline = asyncio.get_running_loop().time() + timeout_s if timeout_s else None
+
+    async def wait_all() -> None:
+        if deadline is None:
+            return await _wait(interrupt=interrupt)
+        remaining = deadline - asyncio.get_running_loop().time()
+        try:
+            if remaining <= 0:
+                raise WarehouseError("deadline passed")
+            await _wait(timeout_s=remaining, interrupt=interrupt)
+        except WarehouseError:
+            raise ShiftTimeout(closing) from None
+
     for _ in range(rounds):
-        await _wait(interrupt=interrupt)
+        await wait_all()
         if interrupt and interrupt():
             raise Interrupted
         reports = [await plan_shift(dock, robot_id, conversation_id, order_ids) for dock in docks]
@@ -515,6 +535,6 @@ async def close_shift(docks: str | list[str], robot_id: str, conversation_id: st
         if not changed and not await fetch_one(
                 "SELECT id FROM tasks WHERE status IN ('planned', 'queued', 'running') LIMIT 1"):
             break
-    await _wait(interrupt=interrupt)
+    await wait_all()
     closing["withdrawn_shortages"] = [o for dock in docks for o in await _withdraw_stale_shortages(dock)]
     return closing
