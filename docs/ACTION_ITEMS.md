@@ -55,6 +55,8 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - `switched_to_other_dock`: passes vacuously if no order completes after the message → now also needs ≥1 order moved to DISPATCH-2
   - `held_until_lifted`: passes if the held order is never shipped; only `held_order_completed_after_lift` needs action
   - Run 2 second-wave: a paused task stops the robot queue; `move_stock` returned a bare `timeout`, the agent retried until the step limit and the runner waited 45 min → robot tools now report `queue_blocked` with the paused task; runner treats a blocked queue + finished agent runs as idle
+  - Run 2 hold-lifted/full-disruption B9: a failed task's picked units stayed in the tote and no tool could return them → the executor now returns them and reopens the order
+- [ ] Regression tests for every software/benchmark bug found in the seed-0 audit (2026-12-02)
 - [ ] Seed-0 run 2 with the fixes (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations

@@ -41,9 +41,11 @@ async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
     return {sku: n for sku, n in held.items() if n > 0}
 
 
-async def _return_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
+async def _return_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None,
+                        cancel: bool = True) -> int | None:
     picked = await _in_tote(await _picked(task_id), robot_id)
-    await warehouse.cancel_task(task_id)
+    if cancel:
+        await warehouse.cancel_task(task_id)
     if not picked:
         return None
     steps = []
@@ -206,3 +208,7 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
         report["already_placed_at_dispatch"] = gone
     return report
 
+
+
+async def return_failed_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
+    return await _return_picks(task_id, order_id, robot_id, conversation_id, cancel=False)

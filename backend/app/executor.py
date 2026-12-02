@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from psycopg.types.json import Jsonb
 
-from . import perception, warehouse
+from . import perception, shift, warehouse
 from .config import settings
 from .db import fetch_all, fetch_one, pool
 from .robot.gateway import RobotError, RobotGateway
@@ -433,3 +433,5 @@ class TaskExecutor:
         await warehouse.raise_exception(
             failure.code, str(failure), severity="critical", task_id=task["id"], order_id=task["order_id"]
         )
+        if task["order_id"]:
+            await shift.return_failed_picks(task["id"], task["order_id"], task["robot_id"], task.get("conversation_id"))

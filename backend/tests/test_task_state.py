@@ -1,5 +1,6 @@
 from app import shift, warehouse
 from app.db import fetch_one
+from app.robot.gateway import RobotError
 
 from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock, task
 
@@ -87,3 +88,23 @@ async def test_dispatch_places_only_its_own_units_before_a_return(executor):
     assert (await task(other))["status"] == "succeeded"
     assert (await task(report["return_task"]))["status"] == "succeeded"
     assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
+
+
+async def test_failed_task_returns_its_picked_units(executor, monkeypatch):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await set_stock("SKU-1002", {"A-02-1": 2})
+    await add_order(1, 1, {"SKU-1001": 1, "SKU-1002": 1})
+    original = executor.robot.pick
+
+    async def slip_on_second_sku(sku, location_id, point=None):
+        if sku == "SKU-1002":
+            raise RobotError("grasp_failed", f"grasp of {sku} at {location_id} slipped")
+        await original(sku, location_id, point)
+
+    monkeypatch.setattr(executor.robot, "pick", slip_on_second_sku)
+    failed = await dispatch(1)
+    await drain(executor)
+
+    assert (await task(failed))["status"] == "failed"
+    assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
+    assert await order_status(1) == "pending"
