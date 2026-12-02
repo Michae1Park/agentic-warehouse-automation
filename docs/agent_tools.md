@@ -62,7 +62,7 @@ Why: tools v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_
 | `no_bin` | No bin to put the units in | Escalate |
 | `bin_quarantined` | Source or target bin is closed | Pick another bin |
 | `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
-| `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue/cancel the order and flag it |
+| `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue the order and flag it (cancel or hold only on the manager's or note's word) |
 
 ## Status → next step
 

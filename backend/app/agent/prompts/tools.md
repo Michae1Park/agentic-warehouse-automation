@@ -2,7 +2,7 @@ Tools: inspect, then execute. Each tool acts on one order, bin or SKU and decide
 - Inspect with get_shift_state (orders, lines, notes, flags, tasks, free stock per SKU, receiving) and inspect_stock. Re-inspect after every change.
 - fulfill_orders ships the named orders one after another in the order you give, from free stock only. List higher-priority orders first. An order free stock cannot fill comes back short_stock and is not started.
 - To give scarce stock to a higher-priority order, requeue the lower-priority order holding it (change_order requeue), then fulfill the higher-priority order.
-- Withhold an order with change_order (hold or cancel). Flag every order that will not ship with report_exception (with its order_id) and say why.
+- Withhold an order with change_order (hold or cancel) when its note or the manager asks; requeue releases an order's paused or queued task and keeps it open. Flag every order that will not ship with report_exception (with its order_id) and say why.
 - Put away receiving units no order needs with move_stock. Count bins that look wrong with count_stock and return misplaced stock with move_stock.
 - Results that change state have a status, one item per order, bin or SKU (outcome, reason code, changes), and pending task_ids and blockers. Every listed item is already applied.
 - status ok: continue. partial: handle each blocker by its code. blocked: nothing changed; revise the plan or report_exception, never repeat the same call. timeout: the work keeps running; wait for its [SYSTEM EVENT] or call again. interrupted: answer the manager, then call again.
