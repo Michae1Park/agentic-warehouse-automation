@@ -63,6 +63,7 @@ Why: tools v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_
 | `bin_quarantined` | Source or target bin is closed | Pick another bin |
 | `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
 | `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue the order and flag it (cancel or hold only on the manager's or note's word) |
+| `queue_blocked` | A robot tool timed out because a paused task stops the queue | Resolve the paused task's order (`fulfill_orders`, or requeue and flag), then call again |
 
 ## Status → next step
 

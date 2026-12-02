@@ -108,7 +108,7 @@ Per run, the runner:
 1. `POST /api/sim/reset` with `scenario=<case>`, the seed, `time_scale`, approval off and queued tasks cancelled. Retries on 409 while a previous run is still busy.
 2. Sends the request to a fresh conversation in a background thread.
 3. Every 2 s: fires due events (`GET /api/sim/benchmark` → `POST /api/sim/benchmark/fire`).
-4. Ends when the agent has answered without tool calls and no task is queued or running for 3 polls in a row (`completed`, or `idle_with_events_pending`), or after `--limit-s` (`timeout`).
+4. Ends when every agent run in the conversation has finished and no task is running or runnable (queued tasks behind a paused task do not count) for 3 polls in a row (`completed`, or `idle_with_events_pending`), or after `--limit-s` (`timeout`).
 5. Scores with `GET /api/sim/benchmark/score` and records usage from `/api/agent/runs`.
 
 | Output | Content |

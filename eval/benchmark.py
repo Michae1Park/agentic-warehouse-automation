@@ -32,10 +32,12 @@ def reset(api: str, body: dict, limit_s: float = 600) -> dict:
 
 
 def idle(api: str, conversation: str) -> bool:
-    busy = any(t["status"] in ("queued", "running") for t in call(api, "/api/tasks?limit=500"))
-    messages = call(api, f"/api/agent/conversations/{conversation}/messages")
-    last = messages[-1] if messages else {}
-    return not busy and last.get("role") == "assistant" and not last.get("tool_calls")
+    tasks = call(api, "/api/tasks?limit=500")
+    stop = min((t["id"] for t in tasks if t["status"] == "planned" and (t["error"] or "").startswith("item_not_found")),
+               default=None)
+    busy = any(t["status"] == "running" or (t["status"] == "queued" and (stop is None or t["id"] < stop)) for t in tasks)
+    runs = [r for r in call(api, "/api/agent/runs") if r["conversation_id"] == conversation]
+    return not busy and bool(runs) and all(r["finished_at"] for r in runs)
 
 
 def fire_due(api: str, conversation: str) -> list[dict]:

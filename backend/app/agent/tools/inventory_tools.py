@@ -52,10 +52,16 @@ async def _wait(ctx: ToolContext, task_id: int, timeout_s: float) -> dict:
     return task
 
 
-def _settle(result: Result, task: dict) -> None:
+async def _settle(result: Result, task: dict) -> None:
     if task["status"] in ACTIVE:
         result.status = INTERRUPTED if task["interrupted"] else TIMEOUT
         result.wait_for(task["id"])
+        paused = await fetch_one("SELECT id, order_id, error FROM tasks WHERE status = 'planned' AND id < %s "
+                                 "AND error LIKE 'item_not_found%%' ORDER BY id LIMIT 1", task["id"])
+        if paused:
+            result.block(task["id"], "queue_blocked",
+                         f"robot is stopped behind paused task {paused['id']} (order {paused['order_id']}): "
+                         f"{paused['error'][:100]}; resolve that order first")
     result.extra["task_id"] = task["id"]
 
 
@@ -90,7 +96,7 @@ async def count_stock(ctx: ToolContext, location_ids: list[str] | None = None, a
             result.block(bin_id, "robot_fault", task["error"] or "inspection task failed")
         else:
             result.add(bin_id, "pending")
-    _settle(result, task)
+    await _settle(result, task)
     return result.envelope()
 
 
@@ -141,7 +147,7 @@ async def move_stock(ctx: ToolContext, sku: str, from_location: str, quantity: i
     if task["status"] == "failed":
         robot = await fetch_one("SELECT tote FROM robots WHERE id = %s", ctx.robot_id)
         result.block(sku, "robot_fault", f"{task['error'] or 'move failed'}; tote holds {robot['tote'] if robot else []}")
-    _settle(result, task)
+    await _settle(result, task)
     return result.envelope()
 
 
