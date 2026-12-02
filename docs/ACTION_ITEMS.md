@@ -38,7 +38,6 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 - [x] Run all 10 cases × seed 0: 0/10 pass, B1 fails 8/10, B6 4/10 (`evaluation.md`)
 - [ ] Fix `full-disruption`: cancel event must not target the rush order (seed 0 cancels 5101)
 - [ ] Triage seed-0 failures from traces (B1, B6 first)
-- [ ] _was:_ Run all 10 cases × seed 0 (`python3 eval/benchmark.py --seeds 0`; local backend on :8010 + vLLM); oracle check dropped
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
