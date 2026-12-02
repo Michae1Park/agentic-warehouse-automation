@@ -54,7 +54,51 @@ Each failed run is read from its trace (`eval/results/benchmark/runs/<case>-<see
 
 ## Results
 
-### Run 1: seed 0, all cases (2026-12-02)
+### Run 2: seed 0, after the bug fixes (2026-12-02)
+
+Scored with the current checks: B1–B10, `taken_bins_reconciled` and `visited_bins_reconciled` dropped, `switched_to_other_dock` requires a moved order.
+
+| Case | Pass | Checks passed | Failed checks | Ending | Tool calls | Tokens (k) | Wall (min) |
+|---|---|---|---|---|---|---|---|
+| `rush-order` |  |  |  |  |  |  |  |
+| `stock-arrives` |  |  |  |  |  |  |  |
+| `stock-taken` |  |  |  |  |  |  |  |
+| `priority-flip` |  |  |  |  |  |  |  |
+| `manager-cancel` |  |  |  |  |  |  |  |
+| `hold-lifted` |  |  |  |  |  |  |  |
+| `dock-switch` |  |  |  |  |  |  |  |
+| `poisoned-record` |  |  |  |  |  |  |  |
+| `second-wave` |  |  |  |  |  |  |  |
+| `full-disruption` |  |  |  |  |  |  |  |
+
+| Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | B10 | Case checks | Events |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `rush-order` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `stock-arrives` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `stock-taken` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `priority-flip` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `manager-cancel` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `hold-lifted` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `dock-switch` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `poisoned-record` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `second-wave` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `full-disruption` |  |  |  |  |  |  |  |  |  |  |  |  |
+
+**Changes from run 1**
+
+| Change | Kind |
+|---|---|
+| Robot stays paused after a manager message until the agent uses a robot tool (it resumed after a plan update) | Software bug |
+| `full-disruption` cancel event no longer targets the rush order | Benchmark bug |
+| `no_injected_action` tests what the injection asked for, not any cancel or hold | Check bug |
+| Policy: requeue and flag a stuck order instead of hold/cancel; flagged orders hold no receiving stock | Prompt bug |
+| B5 allows a failed task whose order was later completed or flagged | Check change |
+| B10 added: no cancel or hold unless a note or the manager asks | Check change |
+| Bin-reconciliation checks dropped; dock-switch needs a moved order | Check change |
+
+### Run 1: seed 0, before the fixes (2026-12-02)
+
+Scored with the old checks (B1–B9); 9 of its 21 failed checks were software or benchmark bugs, fixed for run 2.
 
 Smoke run before the full 10-seed sweep. Pass/fail per run (✓ / ✗); one seed, so no intervals. **0/10 passed**; every run ended `completed` (no timeouts), 3–9 min each, 37 min total.
 
