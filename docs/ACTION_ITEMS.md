@@ -25,16 +25,18 @@ Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro
 - [x] 7. Prompts, docs and `injection_eval.py` hijack detection updated
 - [ ] Smoke-run the agent on `judgment_messages` with tools v2 (local backend on :8010 restarted on the new code)
 
-## Next — Shift Disruption Benchmark (2026-12-01)
+## Now — Shift Benchmark, generic tools v3 (2026-12-02)
 
-Back to the drawing board on evaluation: spec in `docs/BENCHMARK.md` (SD-01…SD-10). Scope: no backend, tool or mock changes; the eval harness may write to the DB + `PhysicalWorld` mid-run and add checks.
+Spec in `docs/BENCHMARK.md`, tools in `docs/AGENT_DESIGN.md` (Tools v3). `plan_shift`, the closer and ceiling rows are removed; one agent row only.
 
-- [x] Spec: 10 cases, base checks B1–B9, per-case checks, metrics (success, violations, reliability, state consistency, efficiency)
-- [ ] Verify: mid-run writes applied between task completions (no executor race); misplaced/extra-missing stock applied before supply is computed; exhausted grasp retries land in `task_faults`, not `failed`
-- [ ] Harness: progress-triggered event scheduler (insert order, add/remove stock, interject message, insert exception)
-- [ ] Checks: B1–B9 generalized (priority after events, supply after added/removed stock), plus per-case checks
-- [ ] Run the final VLM agent × 10 cases × 10 seeds; results → `EVALUATION.md`
-- [ ] Iterate a few rounds: fix the agent where it fails, rerun; anything still failing → Limitations
+- [ ] 1. Archive v1 evaluation in `archive/eval_v1/`: old scenarios, judgment message plumbing, solver and replay tests, `agent_eval.py`, `business_metrics.py`, `injection_eval.py`, old results and docs
+- [ ] 2. Remove `plan_shift`, `decide`, `allocate_preview` and the closer from `shift.py`
+- [ ] 3. Tools v3: `fulfill_orders` per order without allocation or preemption, `change_order requeue`, `close_shift` wait + report, raw-fact `get_shift_state`, fact-only plan template, replan hint without priority conflicts
+- [ ] 4. Benchmark fixtures, faults and events in `backend/app/sim/benchmark.py`; event API on the sim router
+- [ ] 5. Runner and scorer `eval/benchmark.py` (B1–B9 + case checks)
+- [ ] 6. Tests without the LLM: fixtures, events, checks, tools v3
+- [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/EVALUATION.md`
+- [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
 ## Open items
 
