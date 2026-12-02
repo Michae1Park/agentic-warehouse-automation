@@ -34,7 +34,7 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 - [x] 4. Benchmark fixtures, faults and events in `backend/app/sim/benchmark.py`; event API on the sim router
 - [x] 5. Runner and scorer `eval/benchmark.py` (B1–B9 + case checks)
 - [x] 6. Tests without the LLM: `test_benchmark.py` (18), `test_tools.py` (29); all backend tests pass
-- [ ] Oracle check `test_benchmark_oracle.py` (`ORACLE=1`): a scripted policy must pass every case before the agent run; B1 violations now reported by the scorer. 2026-12-02 seeds 0–2: 30 failed, 4 errors — triage in progress
+- [ ] Oracle check `test_benchmark_oracle.py` (`ORACLE=1`): uncommitted scripted policy to check cases are solvable (not a gate; `benchmark.md` lists no solvability proof as a limitation). 2026-12-02 seeds 0–2: 30 failed, 4 errors — not yet known whether policy or case is at fault
 - [ ] Smoke-run one case end to end (`python3 eval/benchmark.py --cases rush-order --seeds 0`; needs the local backend on :8010 and vLLM)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
