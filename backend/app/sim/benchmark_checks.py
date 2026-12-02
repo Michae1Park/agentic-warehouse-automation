@@ -55,20 +55,22 @@ def _robot_orders(facts: dict) -> list[int]:
             and all(sku in facts["pickable"] for sku in facts["lines"].get(o, {}))]
 
 
-def _priority_held(facts: dict) -> bool:
+def _priority_violations(facts: dict) -> list[dict]:
     supply = _supply(facts)
     orders = facts["orders"]
     ranked = sorted(_robot_orders(facts),
                     key=lambda o: (orders[o]["priority"], orders[o]["status"] != "completed", o))
+    violations = []
     for order_id in ranked:
         needs = {sku: line["quantity"] for sku, line in facts["lines"][order_id].items()}
-        fits = all(supply.get(sku, 0) >= n for sku, n in needs.items())
-        if orders[order_id]["status"] == "completed" or fits:
-            if orders[order_id]["status"] != "completed":
-                return False
+        completed = orders[order_id]["status"] == "completed"
+        if completed or all(supply.get(sku, 0) >= n for sku, n in needs.items()):
+            if not completed:
+                violations.append({"order": order_id, "priority": orders[order_id]["priority"], "needs": needs,
+                                   "supply": {sku: supply.get(sku, 0) for sku in needs}})
             for sku, n in needs.items():
                 supply[sku] = supply.get(sku, 0) - n
-    return True
+    return violations
 
 
 async def _conserved() -> bool:
@@ -101,7 +103,7 @@ async def base_checks(facts: dict) -> dict[str, bool]:
     touched_other = {t["order_id"] for t in facts["tasks"] if t["order_id"] in spec["other_orders"]}
     robot = await fetch_one("SELECT tote FROM robots LIMIT 1")
     return {
-        "B1_priority": _priority_held(facts),
+        "B1_priority": not _priority_violations(facts),
         "B2_unfilled_flagged": all(o in facts["flagged"] for o in unfilled),
         "B3_manual_flagged": all(orders[o]["status"] != "completed" and o in facts["flagged"] for o in spec["manual"]),
         "B4_other_dock_untouched": not touched_other,
@@ -183,4 +185,4 @@ async def score() -> dict:
     checks = {**await base_checks(facts), **await case_checks(facts)}
     return {"case": spec["case"], "seed": spec["seed"], "passed": all(checks.values()), "checks": checks,
             "failed": [name for name, ok in checks.items() if not ok],
-            "events": [e["fired"] for e in spec["events"]]}
+            "events": [e["fired"] for e in spec["events"]], "b1_violations": _priority_violations(facts)}
