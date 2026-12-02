@@ -108,3 +108,18 @@ async def test_failed_task_returns_its_picked_units(executor, monkeypatch):
     assert (await task(failed))["status"] == "failed"
     assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []
     assert await order_status(1) == "pending"
+
+
+async def test_failed_task_releases_the_reservations_of_its_unvisited_picks(executor, monkeypatch):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await set_stock("SKU-1002", {"A-02-1": 2})
+    await add_order(1, 1, {"SKU-1001": 1, "SKU-1002": 1})
+
+    async def slip(sku, location_id, point=None):
+        raise RobotError("grasp_failed", f"grasp of {sku} at {location_id} slipped")
+
+    monkeypatch.setattr(executor.robot, "pick", slip)
+    await dispatch(1)
+    await drain(executor)
+
+    assert await fetch_one("SELECT SUM(reserved)::INT AS n FROM inventory") == {"n": 0}

@@ -408,3 +408,8 @@ async def test_move_stock_timeout_names_the_paused_task_blocking_the_queue(execu
     blocker = result["pending"]["blockers"][0]
     assert blocker["code"] == "queue_blocked"
     assert f"paused task {paused}" in blocker["detail"]
+
+
+async def test_report_exception_rejects_an_unknown_order(clean_db):
+    with pytest.raises(WarehouseError, match="not found"):
+        await order_tools.report_exception(CONTEXT, "stock_shortage", "short", order_id=9999)

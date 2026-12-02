@@ -150,6 +150,8 @@ async def change_order(ctx: ToolContext, order_id: int, action: str, reason: str
 
 
 async def report_exception(ctx: ToolContext, type: str, message: str, order_id: int | None = None):
+    if order_id is not None and not await _order(order_id):
+        raise WarehouseError(f"order {order_id} not found")
     row = await warehouse.raise_exception(type, message, "warning", order_id=order_id)
     return {"exception_id": row["id"], "type": type, "order_id": order_id}
 

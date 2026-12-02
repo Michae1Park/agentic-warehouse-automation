@@ -424,10 +424,10 @@ class TaskExecutor:
                 "UPDATE tasks SET status = 'failed', finished_at = now(), error = %s WHERE id = %s",
                 (f"{failure.code}: {failure}", task["id"]),
             )
+            await warehouse.release_reservations(conn, task["id"])
             await conn.execute(
                 "UPDATE task_steps SET status = 'skipped' WHERE task_id = %s AND status = 'pending'", (task["id"],)
             )
-            await warehouse.release_reservations(conn, task["id"])
             if task["order_id"]:
                 await conn.execute("UPDATE orders SET status = 'failed' WHERE id = %s", (task["order_id"],))
         await warehouse.raise_exception(
