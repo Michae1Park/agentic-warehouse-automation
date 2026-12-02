@@ -72,6 +72,7 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 ## Open items
 
 **Agent / evals**
+- [ ] Consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] Test H2 compaction with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] Triage variance: don't refill a bin a count just corrected; guard against repeated identical lookups
 - [ ] Cost table from the next ablation (`eval/cost_report.py`)
