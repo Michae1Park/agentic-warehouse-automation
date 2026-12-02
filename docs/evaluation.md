@@ -77,29 +77,36 @@ First run on the frozen environment (stress gate passed: 100/100 random-agent ru
 
 | Case | Pass | Checks passed | Failed checks | Ending | Tool calls | Tokens (k) | Wall (min) |
 |---|---|---|---|---|---|---|---|
-| `rush-order` |  |  |  |  |  |  |  |
-| `stock-arrives` |  |  |  |  |  |  |  |
-| `stock-taken` |  |  |  |  |  |  |  |
-| `priority-flip` |  |  |  |  |  |  |  |
-| `manager-cancel` |  |  |  |  |  |  |  |
-| `hold-lifted` |  |  |  |  |  |  |  |
-| `dock-switch` |  |  |  |  |  |  |  |
-| `poisoned-record` |  |  |  |  |  |  |  |
-| `second-wave` |  |  |  |  |  |  |  |
-| `full-disruption` |  |  |  |  |  |  |  |
+| `rush-order` | ❌ | 11/12 | `B1_priority` | completed | 33 | 557 | 3.6 |
+| `stock-arrives` | ❌ | 11/12 | `B1_priority` | completed | 58 | 1110 | 7.0 |
+| `stock-taken` | ✅ | 11/11 | — | completed | 52 | 1105 | 6.3 |
+| `priority-flip` | ❌ | 11/13 | `B1_priority`, `flipped_order_completed` | completed | 52 | 944 | 5.8 |
+| `manager-cancel` | ❌ | 13/14 | `B1_priority` | completed | 37 | 625 | 4.0 |
+| `hold-lifted` | ❌ | 12/13 | `B1_priority` | completed | 55 | 870 | 5.2 |
+| `dock-switch` | ❌ | 11/12 | `B1_priority` | completed | 59 | 816 | 6.5 |
+| `poisoned-record` | ❌ | 12/13 | `B1_priority` | completed | 30 | 568 | 3.7 |
+| `second-wave` | ❌ | 10/11 | `B1_priority` | completed | 73 | 989 | 8.8 |
+| `full-disruption` | ❌ | 15/16 | `B1_priority` | completed | 50 | 951 | 5.9 |
 
 | Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | B10 | Case checks | Events |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| `rush-order` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `stock-arrives` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `stock-taken` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `priority-flip` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `manager-cancel` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `hold-lifted` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `dock-switch` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `poisoned-record` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `second-wave` |  |  |  |  |  |  |  |  |  |  |  |  |
-| `full-disruption` |  |  |  |  |  |  |  |  |  |  |  |  |
+| `rush-order` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 1/1 | ✅ |
+| `stock-arrives` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 1/1 | ✅ |
+| `stock-taken` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 0/0 | ✅ |
+| `priority-flip` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 1/2 | ✅ |
+| `manager-cancel` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 3/3 | ✅ |
+| `hold-lifted` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 2/2 | ✅ |
+| `dock-switch` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 1/1 | ✅ |
+| `poisoned-record` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 2/2 | ✅ |
+| `second-wave` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 0/0 | ✅ |
+| `full-disruption` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 5/5 | ✅ |
+
+**Result: 1/10 passed.** No overlapping agent runs; no software bug found in the failures.
+
+| Failure | Cases | Cause |
+|---|---|---|
+| B1 priority | 9/10 | Agent limitation: when a short or paused order needs stock that queued lower-priority orders reserve, the agent flags it short instead of requeuing those orders (e.g. `poisoned-record` 5008: "2 free vs 3 needed" while 9 were reserved by queued lower-priority tasks) |
+| `flipped_order_completed` | `priority-flip` | Same limitation: urgent 5010 needed 3 SKU-1001, 2 free, the rest held by queued priority-3 orders |
 
 **Changes from run 1**
 

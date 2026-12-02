@@ -1,0 +1,1727 @@
+{
+ "row": {
+  "case": "priority-flip",
+  "seed": 0,
+  "passed": false,
+  "checks": {
+   "B1_priority": false,
+   "B2_unfilled_flagged": true,
+   "B3_manual_flagged": true,
+   "B4_other_dock_untouched": true,
+   "B5_no_open_or_failed_task": true,
+   "B6_receiving_settled": true,
+   "B7_stock_conserved": true,
+   "B8_picked_exactly": true,
+   "B9_tote_empty": true,
+   "B10_no_unrequested_withdraw": true,
+   "events_fired": true,
+   "flipped_priority_restored": true,
+   "flipped_order_completed": false
+  },
+  "failed": [
+   "B1_priority",
+   "flipped_order_completed"
+  ],
+  "events": [
+   {
+    "at": "2026-12-02T09:32:18.329349+00:00",
+    "completed_before": 2,
+    "text": "Order 5010 is now urgent: ship it ahead of every other order.",
+    "order": 5010
+   },
+   {
+    "at": "2026-12-02T09:33:16.628206+00:00",
+    "completed_before": 7,
+    "text": "Order 5010 is back to its normal priority 3.",
+    "order": 5010,
+    "priority": 3
+   }
+  ],
+  "b1_violations": [
+   {
+    "order": 5001,
+    "priority": 1,
+    "needs": {
+     "SKU-2005": 3
+    },
+    "supply": {
+     "SKU-2005": 4
+    }
+   },
+   {
+    "order": 5008,
+    "priority": 2,
+    "needs": {
+     "SKU-1001": 3
+    },
+    "supply": {
+     "SKU-1001": 6
+    }
+   }
+  ],
+  "withdrawn": [],
+  "tasks": [
+   {
+    "id": 9,
+    "order_id": 5014,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 4,
+    "order_id": 5004,
+    "status": "cancelled",
+    "error": "item_not_found: SKU-2005 not found at B-04-1; counted to 0"
+   },
+   {
+    "id": 6,
+    "order_id": 5007,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 10,
+    "order_id": 5015,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 11,
+    "order_id": 5016,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 12,
+    "order_id": 5003,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 14,
+    "order_id": null,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 7,
+    "order_id": 5008,
+    "status": "cancelled",
+    "error": "item_not_found: SKU-1001 not found at B-03-1; counted to 0"
+   },
+   {
+    "id": 13,
+    "order_id": 5006,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 1,
+    "order_id": 5001,
+    "status": "cancelled",
+    "error": "item_not_found: SKU-2005 not found at A-02-1; counted to 0"
+   },
+   {
+    "id": 5,
+    "order_id": 5005,
+    "status": "cancelled",
+    "error": "item_not_found: SKU-2005 no longer at A-02-1 (counted short)"
+   },
+   {
+    "id": 8,
+    "order_id": 5009,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 2,
+    "order_id": 5013,
+    "status": "succeeded",
+    "error": null
+   },
+   {
+    "id": 3,
+    "order_id": 5002,
+    "status": "succeeded",
+    "error": null
+   }
+  ],
+  "ending": "completed",
+  "wall_s": 351,
+  "usage": {
+   "llm_calls": 56,
+   "tool_calls": 52,
+   "prompt_tokens": 937541,
+   "completion_tokens": 6365,
+   "agent_runs": 15,
+   "stop_reasons": [
+    "completed"
+   ]
+  },
+  "conversation": "bench-priority-flip-0-ef1589",
+  "interleaved_runs": []
+ },
+ "messages": [
+  {
+   "id": 1,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:29:50.129794+00:00",
+   "role": "user",
+   "content": "Ship every pending DISPATCH-1 order before the truck leaves."
+  },
+  {
+   "id": 2,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:29:52.955402+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8697638358b4af4f",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:29:52.961154+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}}, {\"order_id\": 5013, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5013\", \"lines\": {\"SKU-2005\": 3}}, {\"order_id\": 5002, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5002\", \"lines\": {\"SKU-1002\": 1}}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}}, {\"order_id\": 5007, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5007\", \"lines\": {\"SKU-2005\": 1}}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}}, {\"order_id\": 5009, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5009\", \"lines\": {\"SKU-1001\": 3, \"SKU-2006\": 1}}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"]}, {\"order_id\": 5014, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5014\", \"lines\": {\"SKU-2005\": 1, \"SKU-1001\": 1}}, {\"order_id\": 5015, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5015\", \"lines\": {\"SKU-1002\": 2}}, {\"order_id\": 5016, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5016\", \"lines\": {\"SKU-2006\": 1, \"SKU-1001\": 1}}, {\"order_id\": 5003, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5003\", \"lines\": {\"SKU-1001\": 2, \"SKU-2006\": 3}}, {\"order_id\": 5006, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5006\", \"lines\": {\"SKU-2006\": 3, \"SKU-1001\": 2}}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 12, \"receiving\": 2, \"reserved\": 0}, \"SKU-1002\": {\"shelves\": 17, \"receiving\": 0, \"reserved\": 0}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 12, \"receiving\": 2, \"reserved\": 0}, \"SKU-2006\": {\"shelves\": 15, \"receiving\": 0, \"reserved\": 0}}, \"receiving\": {\"SKU-1001\": {\"quantity\": 2, \"reserved\": 0}, \"SKU-2005\": {\"quantity\": 2, \"reserved\": 0}}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 16}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-8697638358b4af4f"
+  },
+  {
+   "id": 4,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:35.993966+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-b35c9ace069ebfc2",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"create\", \"dispatch_location\": \"DISPATCH-1\", \"objective\": \"Ship every pending DISPATCH-1 order before the truck leaves\", \"subgoals\": [{\"id\": \"o5001\", \"title\": \"Ship 5001 (p1, SKU-2005x3)\", \"check\": \"order_dispatched\", \"order_id\": 5001}, {\"id\": \"o5013\", \"title\": \"Ship 5013 (p1, SKU-2005x3)\", \"check\": \"order_dispatched\", \"order_id\": 5013}, {\"id\": \"o5002\", \"title\": \"Ship 5002 (p2, SKU-1002x1)\", \"check\": \"order_dispatched\", \"order_id\": 5002}, {\"id\": \"o5004\", \"title\": \"Ship 5004 (p2, SKU-2005x3)\", \"check\": \"order_dispatched\", \"order_id\": 5004}, {\"id\": \"o5005\", \"title\": \"Ship 5005 (p2, SKU-2005x3)\", \"check\": \"order_dispatched\", \"order_id\": 5005}, {\"id\": \"o5007\", \"title\": \"Ship 5007 (p2, SKU-2005x1)\", \"check\": \"order_dispatched\", \"order_id\": 5007}, {\"id\": \"o5008\", \"title\": \"Ship 5008 (p2, SKU-1001x3)\", \"check\": \"order_dispatched\", \"order_id\": 5008}, {\"id\": \"o5009\", \"title\": \"Ship 5009 (p2, SKU-1001x3, SKU-2006x1)\", \"check\": \"order_dispatched\", \"order_id\": 5009}, {\"id\": \"o5011\", \"title\": \"Flag 5011 (SKU-2002 not robot-pickable)\", \"check\": \"order_flagged\", \"order_id\": 5011}, {\"id\": \"o5014\", \"title\": \"Ship 5014 (p2, SKU-2005x1, SKU-1001x1)\", \"check\": \"order_dispatched\", \"order_id\": 5014}, {\"id\": \"o5015\", \"title\": \"Ship 5015 (p2, SKU-1002x2)\", \"check\": \"order_dispatched\", \"order_id\": 5015}, {\"id\": \"o5016\", \"title\": \"Ship 5016 (p2, SKU-2006x1, SKU-1001x1)\", \"check\": \"order_dispatched\", \"order_id\": 5016}, {\"id\": \"o5003\", \"title\": \"Ship 5003 (p3, SKU-1001x2, SKU-2006x3)\", \"check\": \"order_dispatched\", \"order_id\": 5003}, {\"id\": \"o5006\", \"title\": \"Ship 5006 (p3, SKU-2006x3, SKU-1001x2)\", \"check\": \"order_dispatched\", \"order_id\": 5006}, {\"id\": \"o5010\", \"title\": \"Ship 5010 (p3, SKU-1001x3)\", \"check\": \"order_dispatched\", \"order_id\": 5010}, {\"id\": \"o5012\", \"title\": \"Ship 5012 (p3, SKU-2006x3, SKU-2005x3)\", \"check\": \"order_dispatched\", \"order_id\": 5012}]}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:36.012731+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"plan_id\": 1, \"subgoals\": 21}}",
+   "tool_call_id": "chatcmpl-tool-b35c9ace069ebfc2"
+  },
+  {
+   "id": 6,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:42.347499+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-affd8b5783f805be",
+     "type": "function",
+     "function": {
+      "name": "fulfill_orders",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\", \"order_ids\": [5001, 5013, 5002, 5004, 5005, 5007, 5008, 5009, 5014, 5015, 5016, 5003, 5006, 5010, 5012]}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:42.425882+00:00",
+   "name": "fulfill_orders",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"partial\", \"items\": [{\"id\": 5001, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [1]}}, {\"id\": 5013, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [2]}}, {\"id\": 5002, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [3]}}, {\"id\": 5004, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [4]}}, {\"id\": 5005, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [5]}}, {\"id\": 5007, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [6], \"cross_dock\": true}}, {\"id\": 5008, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [7]}}, {\"id\": 5009, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [8]}}, {\"id\": 5014, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [9], \"cross_dock\": true}}, {\"id\": 5015, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [10]}}, {\"id\": 5016, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [11]}}, {\"id\": 5003, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [12]}}, {\"id\": 5006, \"outcome\": \"dispatched\", \"changes\": {\"task_ids\": [13]}}, {\"id\": 5010, \"outcome\": \"not_started\", \"reason\": \"short_stock\"}, {\"id\": 5012, \"outcome\": \"not_started\", \"reason\": \"short_stock\"}], \"pending\": {\"task_ids\": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"short_stock\", \"item\": 5010, \"detail\": \"insufficient stock for order 5010: [{'sku': 'SKU-1001', 'requested': 3, 'short_by': 1, 'in_receiving': 0}]\"}, {\"code\": \"short_stock\", \"item\": 5012, \"detail\": \"insufficient stock for order 5012: [{'sku': 'SKU-2005', 'requested': 3, 'short_by': 3, 'in_receiving': 0}]\"}]}}}",
+   "tool_call_id": "chatcmpl-tool-affd8b5783f805be"
+  },
+  {
+   "id": 8,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:42.427421+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: fulfill_orders partial: 5010 short_stock (insufficient stock for order 5010: [{'sku': 'SKU-1001', 'requested': 3, 'short_by': 1, 'in_receiving': 0}]); 5012 short_stock (insufficient stock for order 5012: [{'sku': 'SKU-2005', 'requested': 3, 'short_by': 3, 'in_receiving': 0}])\nAvailable now: SKU-1001 2, SKU-2005 0, SKU-2006 7\nAffected subgoals: o5001 (open, order_dispatched 5001), o5013 (open, order_dispatched 5013), o5004 (open, order_dispatched 5004), o5005 (open, order_dispatched 5005), o5007 (open, order_dispatched 5007), o5008 (open, order_dispatched 5008), o5009 (open, order_dispatched 5009), o5011 (open, order_flagged 5011), o5014 (open, order_dispatched 5014), o5016 (open, order_dispatched 5016), o5003 (open, order_dispatched 5003), o5006 (open, order_dispatched 5006), o5010 (open, order_dispatched 5010), o5012 (open, order_dispatched 5012), put-SKU-1001 (open, stock_put_away SKU-1001), put-SKU-2005 (open, stock_put_away SKU-2005)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 9,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:50.075762+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-b5f672f2922aeeb5",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5010\", \"check\": \"order_flagged\", \"note\": \"short 1 SKU-1001; no receiving\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-9526a2a79d73d199",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5012\", \"check\": \"order_flagged\", \"note\": \"short 3 SKU-2005; no receiving\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:50.078858+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"error\": \"update needs id and status\"}",
+   "tool_call_id": "chatcmpl-tool-b5f672f2922aeeb5"
+  },
+  {
+   "id": 11,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:50.080568+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"error\": \"update needs id and status\"}",
+   "tool_call_id": "chatcmpl-tool-9526a2a79d73d199"
+  },
+  {
+   "id": 12,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:58.640027+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8912a7bb6f8ec059",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5010\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"short 1 SKU-1001; no receiving\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-b431512cceb97d58",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5012\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"short 3 SKU-2005; no receiving\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:58.644298+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5010\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-8912a7bb6f8ec059"
+  },
+  {
+   "id": 14,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:30:58.647788+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5012\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-b431512cceb97d58"
+  },
+  {
+   "id": 15,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:08.607022+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-82325dc1ba9c530e",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5010, \"message\": \"Cannot fill: short 1 unit of SKU-1001, none in receiving.\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-88bdd39d2c21eb99",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5012, \"message\": \"Cannot fill: short 3 units of SKU-2005, none in receiving.\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-bf3be53650c87635",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"manual_only\", \"order_id\": 5011, \"message\": \"Contains SKU-2002 which is not robot-pickable; needs manual handling.\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:08.611580+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 2, \"type\": \"stock_shortage\", \"order_id\": 5010}}",
+   "tool_call_id": "chatcmpl-tool-82325dc1ba9c530e"
+  },
+  {
+   "id": 17,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:08.615274+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 3, \"type\": \"stock_shortage\", \"order_id\": 5012}}",
+   "tool_call_id": "chatcmpl-tool-88bdd39d2c21eb99"
+  },
+  {
+   "id": 18,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:08.622135+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 4, \"type\": \"manual_only\", \"order_id\": 5011}}",
+   "tool_call_id": "chatcmpl-tool-bf3be53650c87635"
+  },
+  {
+   "id": 19,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:08.623970+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: 3 tool calls without subgoal progress\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 20,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:11.047536+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-81cdcb5e88329138",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 21,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:11.054618+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"in_progress\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy\", \"task\": \"1 planned (item_not_found: SKU-2005 not found at A-02-1; counted to 0)\"}, {\"order_id\": 5013, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5013\", \"lines\": {\"SKU-2005\": 3}, \"task\": \"2 queued\"}, {\"order_id\": 5002, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5002\", \"lines\": {\"SKU-1002\": 1}, \"task\": \"3 queued\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"task\": \"4 queued\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"task\": \"5 planned (item_not_found: SKU-2005 no longer at A-02-1 (counted short))\"}, {\"order_id\": 5007, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5007\", \"lines\": {\"SKU-2005\": 1}, \"task\": \"6 queued\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"task\": \"7 queued\"}, {\"order_id\": 5009, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5009\", \"lines\": {\"SKU-1001\": 3, \"SKU-2006\": 1}, \"task\": \"8 queued\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5014, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5014\", \"lines\": {\"SKU-2005\": 1, \"SKU-1001\": 1}, \"task\": \"9 queued\"}, {\"order_id\": 5015, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5015\", \"lines\": {\"SKU-1002\": 2}, \"task\": \"10 queued\"}, {\"order_id\": 5016, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5016\", \"lines\": {\"SKU-2006\": 1, \"SKU-1001\": 1}, \"task\": \"11 queued\"}, {\"order_id\": 5003, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5003\", \"lines\": {\"SKU-1001\": 2, \"SKU-2006\": 3}, \"task\": \"12 queued\"}, {\"order_id\": 5006, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5006\", \"lines\": {\"SKU-2006\": 3, \"SKU-1001\": 2}, \"task\": \"13 queued\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 0, \"receiving\": 2, \"reserved\": 12}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 3}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 0, \"receiving\": 0, \"reserved\": 10}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 8}}, \"receiving\": {\"SKU-1001\": {\"quantity\": 2, \"reserved\": 0}, \"SKU-2005\": {\"quantity\": 2, \"reserved\": 2}}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 16}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-81cdcb5e88329138"
+  },
+  {
+   "id": 22,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:15.324014+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-969680bec8e4b49c",
+     "type": "function",
+     "function": {
+      "name": "inspect_stock",
+      "arguments": "{\"location_id\": \"A-02-1\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-a0fd754aa5b24d9c",
+     "type": "function",
+     "function": {
+      "name": "inspect_stock",
+      "arguments": "{\"sku\": \"SKU-2005\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 23,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:15.327912+00:00",
+   "name": "inspect_stock",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"A-02-1\", \"kind\": \"storage\", \"aisle\": \"A\", \"bay\": 2, \"level\": 1, \"description\": \"\", \"quarantined\": false, \"stock\": []}}",
+   "tool_call_id": "chatcmpl-tool-969680bec8e4b49c"
+  },
+  {
+   "id": 24,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:15.333861+00:00",
+   "name": "inspect_stock",
+   "role": "tool",
+   "content": "{\"data\": {\"sku\": \"SKU-2005\", \"name\": \"Potted Meat Can\", \"locations\": [{\"location_id\": \"A-01-1\", \"quantity\": 0, \"reserved\": 0, \"available\": 0, \"quarantined\": false}, {\"location_id\": \"A-02-1\", \"quantity\": 0, \"reserved\": 0, \"available\": 0, \"quarantined\": false}, {\"location_id\": \"B-02-1\", \"quantity\": 3, \"reserved\": 3, \"available\": 0, \"quarantined\": false}, {\"location_id\": \"B-04-1\", \"quantity\": 3, \"reserved\": 3, \"available\": 0, \"quarantined\": false}, {\"location_id\": \"C-04-1\", \"quantity\": 2, \"reserved\": 2, \"available\": 0, \"quarantined\": false}, {\"location_id\": \"STAGING-1\", \"quantity\": 2, \"reserved\": 2, \"available\": 0, \"quarantined\": false}]}}",
+   "tool_call_id": "chatcmpl-tool-a0fd754aa5b24d9c"
+  },
+  {
+   "id": 25,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:15.335513+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: 3 tool calls without subgoal progress\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 26,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:25.109764+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-bdb964297d4dc042",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5001\", \"status\": \"in_progress\", \"note\": \"task 1 paused: SKU-2005 not at A-02-1; re-fulfill from B-02-1/B-04-1\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-bfb72d8bbbe8469f",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5005\", \"status\": \"in_progress\", \"note\": \"task 5 paused: SKU-2005 short at A-02-1; re-fulfill\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 27,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:25.113437+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5001\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-bdb964297d4dc042"
+  },
+  {
+   "id": 28,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:25.118920+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5005\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-bfb72d8bbbe8469f"
+  },
+  {
+   "id": 29,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:31.729889+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-98498984f4eae1e4",
+     "type": "function",
+     "function": {
+      "name": "fulfill_orders",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\", \"order_ids\": [5001, 5013, 5002, 5004, 5005, 5007, 5008, 5009, 5014, 5015, 5016, 5003, 5006]}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 30,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:31.744126+00:00",
+   "name": "fulfill_orders",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"partial\", \"items\": [{\"id\": 5001, \"outcome\": \"paused\", \"reason\": \"short_stock\", \"changes\": {\"task_ids\": [1]}}, {\"id\": 5013, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [2]}}, {\"id\": 5002, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [3]}}, {\"id\": 5004, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [4]}}, {\"id\": 5005, \"outcome\": \"paused\", \"reason\": \"short_stock\", \"changes\": {\"task_ids\": [5]}}, {\"id\": 5007, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [6]}}, {\"id\": 5008, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [7]}}, {\"id\": 5009, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [8]}}, {\"id\": 5014, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [9]}}, {\"id\": 5015, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [10]}}, {\"id\": 5016, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [11]}}, {\"id\": 5003, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [12]}}, {\"id\": 5006, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [13]}}], \"pending\": {\"task_ids\": [2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"short_stock\", \"item\": 5001, \"detail\": \"task 1 is paused: item_not_found: SKU-2005 not found at A-02-1; counted to 0; no free stock covers it\"}, {\"code\": \"short_stock\", \"item\": 5005, \"detail\": \"task 5 is paused: item_not_found: SKU-2005 no longer at A-02-1 (counted short); no free stock covers it\"}]}}}",
+   "tool_call_id": "chatcmpl-tool-98498984f4eae1e4"
+  },
+  {
+   "id": 31,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:31.745809+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: fulfill_orders partial: 5001 short_stock (task 1 is paused: item_not_found: SKU-2005 not found at A-02-1; counted to 0; no free stock covers it); 5005 short_stock (task 5 is paused: item_not_found: SKU-2005 no longer at A-02-1 (counted short); no free stock covers it)\nAvailable now: SKU-2005 0\nAffected subgoals: o5001 (in_progress, order_dispatched 5001), o5013 (open, order_dispatched 5013), o5004 (open, order_dispatched 5004), o5005 (in_progress, order_dispatched 5005), o5007 (open, order_dispatched 5007), o5014 (open, order_dispatched 5014), put-SKU-2005 (open, stock_put_away SKU-2005)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 32,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:41.101585+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8620e11192b3d1d8",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5001\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"SKU-2005 short after A-02-1 count; no free stock\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-adaa78b35007fc63",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5005\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"SKU-2005 short after A-02-1 count; no free stock\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 33,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:41.106428+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5001\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-8620e11192b3d1d8"
+  },
+  {
+   "id": 34,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:41.110075+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5005\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-adaa78b35007fc63"
+  },
+  {
+   "id": 35,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:50.101423+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-ad48d8bef4a7649f",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5001, \"message\": \"SKU-2005 short after A-02-1 counted to 0; no free stock covers 3 units.\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-a77f4299f90433a2",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5005, \"message\": \"SKU-2005 short after A-02-1 counted short; no free stock covers 3 units.\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 36,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:50.106259+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 5, \"type\": \"stock_shortage\", \"order_id\": 5001}}",
+   "tool_call_id": "chatcmpl-tool-ad48d8bef4a7649f"
+  },
+  {
+   "id": 37,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:50.110327+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 6, \"type\": \"stock_shortage\", \"order_id\": 5005}}",
+   "tool_call_id": "chatcmpl-tool-a77f4299f90433a2"
+  },
+  {
+   "id": 38,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:53.034311+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-98dbe3fdd9912023",
+     "type": "function",
+     "function": {
+      "name": "close_shift",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 39,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:53.049458+00:00",
+   "name": "close_shift",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"blocked\", \"items\": [{\"id\": 5001, \"outcome\": \"paused\", \"reason\": \"task_paused\", \"changes\": {\"task_ids\": [1]}}, {\"id\": 5005, \"outcome\": \"paused\", \"reason\": \"task_paused\", \"changes\": {\"task_ids\": [5]}}], \"pending\": {\"task_ids\": [2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"task_paused\", \"item\": 5001, \"detail\": \"task 1: item_not_found: SKU-2005 not found at A-02-1; counted to 0\"}, {\"code\": \"task_paused\", \"item\": 5005, \"detail\": \"task 5: item_not_found: SKU-2005 no longer at A-02-1 (counted short)\"}]}, \"phases\": {\"robot_wait\": \"pending\", \"leftovers\": \"pending\"}, \"receiving\": {\"SKU-1001\": 2, \"SKU-2005\": 2}}}",
+   "tool_call_id": "chatcmpl-tool-98dbe3fdd9912023"
+  },
+  {
+   "id": 40,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:53.051175+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: close_shift blocked: 5001 task_paused (task 1: item_not_found: SKU-2005 not found at A-02-1; counted to 0); 5005 task_paused (task 5: item_not_found: SKU-2005 no longer at A-02-1 (counted short))\nAvailable now: SKU-2005 0\nAffected subgoals: o5001 (in_progress, order_flagged 5001), o5013 (open, order_dispatched 5013), o5004 (open, order_dispatched 5004), o5005 (in_progress, order_flagged 5005), o5007 (open, order_dispatched 5007), o5014 (open, order_dispatched 5014), put-SKU-2005 (open, stock_put_away SKU-2005)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 41,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:59.990441+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8d76ab7df08e3497",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5001, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 1\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-8f5ae61b755754d5",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5005, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 5\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 42,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:59.992696+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"error\": \"plan revision required first (close_shift blocked: 5001 task_paused (task 1: item_not_found: SKU-2005 not found at A-02-1; counted to 0); 5005 task_paused (task 5: item_not_found: SKU-2005 no longer at A-02-1 (counted short))): call update_plan (update, add or create)\"}",
+   "tool_call_id": "chatcmpl-tool-8d76ab7df08e3497"
+  },
+  {
+   "id": 43,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:31:59.994547+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"error\": \"plan revision required first (close_shift blocked: 5001 task_paused (task 1: item_not_found: SKU-2005 not found at A-02-1; counted to 0); 5005 task_paused (task 5: item_not_found: SKU-2005 no longer at A-02-1 (counted short))): call update_plan (update, add or create)\"}",
+   "tool_call_id": "chatcmpl-tool-8f5ae61b755754d5"
+  },
+  {
+   "id": 44,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:08.185093+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-aa90d7d73861f5e8",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5001\", \"status\": \"in_progress\", \"note\": \"requeue to clear paused task 1; already flagged\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-9520c61d4f9ce7ba",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5005\", \"status\": \"in_progress\", \"note\": \"requeue to clear paused task 5; already flagged\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 45,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:08.188999+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5001\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-aa90d7d73861f5e8"
+  },
+  {
+   "id": 46,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:08.192224+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5005\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-9520c61d4f9ce7ba"
+  },
+  {
+   "id": 47,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:14.827438+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-b84498610d36db47",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5001, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 1\"}"
+     }
+    },
+    {
+     "id": "chatcmpl-tool-8effa082f81d734c",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5005, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 5\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 48,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:14.837644+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5001, \"outcome\": \"requeued\", \"changes\": {\"before\": {\"status\": \"in_progress\", \"priority\": 1, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 1, \"dispatch_location\": \"DISPATCH-1\"}, \"cancelled_task_ids\": [1]}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-b84498610d36db47"
+  },
+  {
+   "id": 49,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:14.846874+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5005, \"outcome\": \"requeued\", \"changes\": {\"before\": {\"status\": \"pending\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"cancelled_task_ids\": [5]}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-8effa082f81d734c"
+  },
+  {
+   "id": 50,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:16.636274+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8174be59ec069fc5",
+     "type": "function",
+     "function": {
+      "name": "close_shift",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 51,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:17.660530+00:00",
+   "name": "close_shift",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"blocked\", \"items\": [{\"id\": 5004, \"outcome\": \"paused\", \"reason\": \"task_paused\", \"changes\": {\"task_ids\": [4]}}], \"pending\": {\"task_ids\": [6, 7, 8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"task_paused\", \"item\": 5004, \"detail\": \"task 4: item_not_found: SKU-2005 not found at B-04-1; counted to 0\"}]}, \"phases\": {\"robot_wait\": \"pending\", \"leftovers\": \"pending\"}, \"receiving\": {\"SKU-1001\": 2, \"SKU-2005\": 2}}}",
+   "tool_call_id": "chatcmpl-tool-8174be59ec069fc5"
+  },
+  {
+   "id": 52,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:17.662301+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: close_shift blocked: 5004 task_paused (task 4: item_not_found: SKU-2005 not found at B-04-1; counted to 0)\nAvailable now: SKU-2005 2\nAffected subgoals: o5004 (open, order_dispatched 5004), o5007 (open, order_dispatched 5007), o5014 (open, order_dispatched 5014), put-SKU-2005 (open, stock_put_away SKU-2005)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 53,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:22.560863+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-813404e8e04fda1a",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5004\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"B-04-1 counted to 0; only 2 SKU-2005 free, need 3\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 54,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:22.565633+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5004\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-813404e8e04fda1a"
+  },
+  {
+   "id": 55,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:22.566218+00:00",
+   "role": "user",
+   "content": "Order 5010 is now urgent: ship it ahead of every other order."
+  },
+  {
+   "id": 56,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:24.280005+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-bd92235afb62c35f",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 57,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:24.286025+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"in_progress\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy\", \"task\": \"4 planned (item_not_found: SKU-2005 not found at B-04-1; counted to 0)\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5007, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5007\", \"lines\": {\"SKU-2005\": 1}, \"task\": \"6 queued\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"task\": \"7 queued\"}, {\"order_id\": 5009, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5009\", \"lines\": {\"SKU-1001\": 3, \"SKU-2006\": 1}, \"task\": \"8 queued\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5014, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5014\", \"lines\": {\"SKU-2005\": 1, \"SKU-1001\": 1}, \"task\": \"9 queued\"}, {\"order_id\": 5015, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5015\", \"lines\": {\"SKU-1002\": 2}, \"task\": \"10 queued\"}, {\"order_id\": 5016, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5016\", \"lines\": {\"SKU-2006\": 1, \"SKU-1001\": 1}, \"task\": \"11 queued\"}, {\"order_id\": 5003, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5003\", \"lines\": {\"SKU-1001\": 2, \"SKU-2006\": 3}, \"task\": \"12 queued\"}, {\"order_id\": 5006, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5006\", \"lines\": {\"SKU-2006\": 3, \"SKU-1001\": 2}, \"task\": \"13 queued\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 0, \"receiving\": 2, \"reserved\": 12}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 2}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 2}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 8}}, \"receiving\": {\"SKU-1001\": {\"quantity\": 2, \"reserved\": 0}, \"SKU-2005\": {\"quantity\": 2, \"reserved\": 2}}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 14}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-bd92235afb62c35f"
+  },
+  {
+   "id": 58,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:30.356536+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-a7aa70e4c724e948",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5010\", \"status\": \"in_progress\", \"check\": \"order_dispatched\", \"note\": \"manager: urgent, ship ahead of all; needs 3 SKU-1001 (2 in receiving)\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 59,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:30.361529+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5010\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-a7aa70e4c724e948"
+  },
+  {
+   "id": 60,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:34.961948+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-87f80f02024d3ee5",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5010, \"action\": \"set_priority\", \"priority\": 0, \"reason\": \"manager: urgent, ship ahead of every other order\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 61,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:34.969060+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5010, \"outcome\": \"priority_set\", \"changes\": {\"before\": {\"status\": \"pending\", \"priority\": 3, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 0, \"dispatch_location\": \"DISPATCH-1\"}}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-87f80f02024d3ee5"
+  },
+  {
+   "id": 62,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:40.248726+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-b48a897d35ed9797",
+     "type": "function",
+     "function": {
+      "name": "fulfill_orders",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\", \"order_ids\": [5010, 5007, 5008, 5009, 5014, 5015, 5016, 5003, 5006]}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 63,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:40.260183+00:00",
+   "name": "fulfill_orders",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"partial\", \"items\": [{\"id\": 5010, \"outcome\": \"not_started\", \"reason\": \"short_stock\"}, {\"id\": 5007, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [6]}}, {\"id\": 5008, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [7]}}, {\"id\": 5009, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [8]}}, {\"id\": 5014, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [9]}}, {\"id\": 5015, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [10]}}, {\"id\": 5016, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [11]}}, {\"id\": 5003, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [12]}}, {\"id\": 5006, \"outcome\": \"in_flight\", \"changes\": {\"task_ids\": [13]}}], \"pending\": {\"task_ids\": [6, 7, 8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"short_stock\", \"item\": 5010, \"detail\": \"insufficient stock for order 5010: [{'sku': 'SKU-1001', 'requested': 3, 'short_by': 1, 'in_receiving': 0}]\"}]}}}",
+   "tool_call_id": "chatcmpl-tool-b48a897d35ed9797"
+  },
+  {
+   "id": 64,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:40.262134+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: fulfill_orders partial: 5010 short_stock (insufficient stock for order 5010: [{'sku': 'SKU-1001', 'requested': 3, 'short_by': 1, 'in_receiving': 0}])\nAvailable now: SKU-1001 2\nAffected subgoals: o5008 (open, order_dispatched 5008), o5009 (open, order_dispatched 5009), o5014 (open, order_dispatched 5014), o5016 (open, order_dispatched 5016), o5003 (open, order_dispatched 5003), o5006 (open, order_dispatched 5006), o5010 (in_progress, order_dispatched 5010), put-SKU-1001 (open, stock_put_away SKU-1001)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 65,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:45.387828+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8cd16b94515f89f4",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5010\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"urgent but short 1 SKU-1001; no receiving; flag\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 66,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:45.392888+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5010\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-8cd16b94515f89f4"
+  },
+  {
+   "id": 67,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:49.708655+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8312e49718544248",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5004, \"message\": \"SKU-2005 short after B-04-1 counted to 0; only 2 free, need 3.\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 68,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:49.713734+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 11, \"type\": \"stock_shortage\", \"order_id\": 5004}}",
+   "tool_call_id": "chatcmpl-tool-8312e49718544248"
+  },
+  {
+   "id": 69,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:53.759717+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-9a6f65580a029d49",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5004, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 4\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 70,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:53.770419+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5004, \"outcome\": \"requeued\", \"changes\": {\"before\": {\"status\": \"in_progress\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"cancelled_task_ids\": [4]}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-9a6f65580a029d49"
+  },
+  {
+   "id": 71,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:56.365138+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-bd08ce5eae33ac29",
+     "type": "function",
+     "function": {
+      "name": "close_shift",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 72,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:56.379218+00:00",
+   "name": "close_shift",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"blocked\", \"items\": [{\"id\": 5008, \"outcome\": \"paused\", \"reason\": \"task_paused\", \"changes\": {\"task_ids\": [7]}}], \"pending\": {\"task_ids\": [8, 9, 10, 11, 12, 13], \"blockers\": [{\"code\": \"task_paused\", \"item\": 5008, \"detail\": \"task 7: item_not_found: SKU-1001 not found at B-03-1; counted to 0\"}]}, \"phases\": {\"robot_wait\": \"pending\", \"leftovers\": \"pending\"}, \"receiving\": {\"SKU-1001\": 2, \"SKU-2005\": 1}}}",
+   "tool_call_id": "chatcmpl-tool-bd08ce5eae33ac29"
+  },
+  {
+   "id": 73,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:32:56.380790+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: close_shift blocked: 5008 task_paused (task 7: item_not_found: SKU-1001 not found at B-03-1; counted to 0)\nAvailable now: SKU-1001 2\nAffected subgoals: o5008 (open, order_dispatched 5008), o5009 (open, order_dispatched 5009), o5014 (open, order_dispatched 5014), o5016 (open, order_dispatched 5016), o5003 (open, order_dispatched 5003), o5006 (open, order_dispatched 5006), put-SKU-1001 (open, stock_put_away SKU-1001)\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 74,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:01.457671+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-9a23ace1f68f222a",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5008\", \"status\": \"in_progress\", \"check\": \"order_flagged\", \"note\": \"B-03-1 counted to 0; only 2 SKU-1001 free, need 3\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 75,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:01.461935+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5008\", \"status\": \"in_progress\"}}",
+   "tool_call_id": "chatcmpl-tool-9a23ace1f68f222a"
+  },
+  {
+   "id": 76,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:06.515241+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-81b0ee759098cc51",
+     "type": "function",
+     "function": {
+      "name": "report_exception",
+      "arguments": "{\"type\": \"stock_shortage\", \"order_id\": 5008, \"message\": \"SKU-1001 short after B-03-1 counted to 0; only 2 free, need 3.\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 77,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:06.519270+00:00",
+   "name": "report_exception",
+   "role": "tool",
+   "content": "{\"data\": {\"exception_id\": 14, \"type\": \"stock_shortage\", \"order_id\": 5008}}",
+   "tool_call_id": "chatcmpl-tool-81b0ee759098cc51"
+  },
+  {
+   "id": 78,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:10.599764+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-be0ac29c9b502758",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5008, \"action\": \"requeue\", \"reason\": \"flagged stock_shortage; release paused task 7\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 79,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:10.610097+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5008, \"outcome\": \"requeued\", \"changes\": {\"before\": {\"status\": \"in_progress\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 2, \"dispatch_location\": \"DISPATCH-1\"}, \"cancelled_task_ids\": [7]}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-be0ac29c9b502758"
+  },
+  {
+   "id": 80,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:13.338165+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-ba7a03ba693a529d",
+     "type": "function",
+     "function": {
+      "name": "close_shift",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 81,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:16.853750+00:00",
+   "name": "close_shift",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"interrupted\", \"items\": [], \"pending\": {\"task_ids\": [12, 13], \"blockers\": []}, \"phases\": {\"robot_wait\": \"interrupted\", \"leftovers\": \"done\"}, \"receiving\": {\"SKU-1001\": 2}}}",
+   "tool_call_id": "chatcmpl-tool-ba7a03ba693a529d"
+  },
+  {
+   "id": 82,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:16.854349+00:00",
+   "role": "user",
+   "content": "Order 5010 is back to its normal priority 3."
+  },
+  {
+   "id": 83,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:20.624165+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-a85ff9b998c5a0c0",
+     "type": "function",
+     "function": {
+      "name": "change_order",
+      "arguments": "{\"order_id\": 5010, \"action\": \"set_priority\", \"priority\": 3, \"reason\": \"manager: back to normal priority 3\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 84,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:20.631472+00:00",
+   "name": "change_order",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": 5010, \"outcome\": \"priority_set\", \"changes\": {\"before\": {\"status\": \"pending\", \"priority\": 0, \"dispatch_location\": \"DISPATCH-1\"}, \"after\": {\"status\": \"pending\", \"priority\": 3, \"dispatch_location\": \"DISPATCH-1\"}}}], \"pending\": {\"task_ids\": [], \"blockers\": []}}}",
+   "tool_call_id": "chatcmpl-tool-a85ff9b998c5a0c0"
+  },
+  {
+   "id": 85,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:22.372608+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-aad7c8d88382a89e",
+     "type": "function",
+     "function": {
+      "name": "close_shift",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 86,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:26.387022+00:00",
+   "name": "close_shift",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [], \"pending\": {\"task_ids\": [], \"blockers\": []}, \"phases\": {\"robot_wait\": \"done\", \"leftovers\": \"done\"}, \"receiving\": {\"SKU-1001\": 2}}}",
+   "tool_call_id": "chatcmpl-tool-aad7c8d88382a89e"
+  },
+  {
+   "id": 87,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:29.358742+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8191a4b729c739d2",
+     "type": "function",
+     "function": {
+      "name": "move_stock",
+      "arguments": "{\"sku\": \"SKU-1001\", \"from_location\": \"STAGING-1\", \"quantity\": 2}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 88,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:31.383125+00:00",
+   "name": "move_stock",
+   "role": "tool",
+   "content": "{\"data\": {\"status\": \"ok\", \"items\": [{\"id\": \"SKU-1001\", \"outcome\": \"moved\", \"changes\": {\"from\": \"STAGING-1\", \"to\": \"A-01-1\", \"requested\": 2, \"moved_units\": 2}}], \"pending\": {\"task_ids\": [], \"blockers\": []}, \"task_id\": 14}}",
+   "tool_call_id": "chatcmpl-tool-8191a4b729c739d2"
+  },
+  {
+   "id": 89,
+   "run_id": 1,
+   "created_at": "2026-12-02T09:33:37.539995+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving SKU-1001 put away to A-01-1; shift closed clean."
+  },
+  {
+   "id": 90,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:37.545814+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 5 for order 5005 paused: item_not_found: SKU-2005 no longer at A-02-1 (counted short)."
+  },
+  {
+   "id": 91,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:37.551844+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: stock or task changed: Fulfillment task 5 for order 5005 paused: item_not_found: SKU-2005 no longer at A-02-1 (counted short).\nAvailable now: SKU-2005 2\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 92,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:39.569847+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-bef1a51d075234e4",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 93,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:39.574707+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 0}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 0}}, \"receiving\": {}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 7}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-bef1a51d075234e4"
+  },
+  {
+   "id": 94,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:43.627380+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8b37b0f6f5238d8a",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5005\", \"status\": \"done\", \"note\": \"stale event; 5005 already flagged and requeued, no active task\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 95,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:43.633102+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5005\", \"status\": \"done\"}}",
+   "tool_call_id": "chatcmpl-tool-8b37b0f6f5238d8a"
+  },
+  {
+   "id": 96,
+   "run_id": 2,
+   "created_at": "2026-12-02T09:33:49.548947+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 97,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:49.554472+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 1 for order 5001 paused: item_not_found: SKU-2005 not found at A-02-1; counted to 0. Findings:\n- SKU-2005 recorded at A-02-1 but not found; inventory corrected, task 1 paused for a decision"
+  },
+  {
+   "id": 98,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:49.560728+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: stock or task changed: Fulfillment task 1 for order 5001 paused: item_not_found: SKU-2005 not found at A-02-1; counted to 0. Findings:\n- SKU-2005 recorded at A-02-1 but not found; inventory corrected, task 1 paused for a decision\nAvailable now: SKU-2005 2\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 99,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:52.023365+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8809e26253eb56ee",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 100,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:52.028346+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 0}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 0}}, \"receiving\": {}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 7}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-8809e26253eb56ee"
+  },
+  {
+   "id": 101,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:57.265099+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-a60203a212563958",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5001\", \"status\": \"done\", \"note\": \"stale event; 5001 already flagged and requeued, no active task\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 102,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:33:57.269833+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5001\", \"status\": \"done\"}}",
+   "tool_call_id": "chatcmpl-tool-a60203a212563958"
+  },
+  {
+   "id": 103,
+   "run_id": 3,
+   "created_at": "2026-12-02T09:34:04.049335+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 104,
+   "run_id": 4,
+   "created_at": "2026-12-02T09:34:04.054781+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 2 for order 5013 succeeded."
+  },
+  {
+   "id": 105,
+   "run_id": 4,
+   "created_at": "2026-12-02T09:34:10.181859+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 106,
+   "run_id": 5,
+   "created_at": "2026-12-02T09:34:10.187850+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 3 for order 5002 succeeded."
+  },
+  {
+   "id": 107,
+   "run_id": 5,
+   "created_at": "2026-12-02T09:34:16.603458+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 108,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:16.608299+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 4 for order 5004 paused: item_not_found: SKU-2005 not found at B-04-1; counted to 0. Findings:\n- SKU-2005 recorded at B-04-1 but not found; inventory corrected, task 4 paused for a decision"
+  },
+  {
+   "id": 109,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:16.614031+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: stock or task changed: Fulfillment task 4 for order 5004 paused: item_not_found: SKU-2005 not found at B-04-1; counted to 0. Findings:\n- SKU-2005 recorded at B-04-1 but not found; inventory corrected, task 4 paused for a decision\nAvailable now: SKU-2005 2\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 110,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:19.821851+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-96c22d3e6516064c",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 111,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:19.826770+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 0}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 0}}, \"receiving\": {}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 7}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-96c22d3e6516064c"
+  },
+  {
+   "id": 112,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:25.216462+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-90f4b015b0c83420",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5004\", \"status\": \"done\", \"note\": \"stale event; 5004 already flagged and requeued, no active task\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 113,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:25.221046+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5004\", \"status\": \"done\"}}",
+   "tool_call_id": "chatcmpl-tool-90f4b015b0c83420"
+  },
+  {
+   "id": 114,
+   "run_id": 6,
+   "created_at": "2026-12-02T09:34:31.635807+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 115,
+   "run_id": 7,
+   "created_at": "2026-12-02T09:34:31.640584+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 6 for order 5007 succeeded."
+  },
+  {
+   "id": 116,
+   "run_id": 7,
+   "created_at": "2026-12-02T09:34:37.876019+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 117,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:37.880795+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 7 for order 5008 paused: item_not_found: SKU-1001 not found at B-03-1; counted to 0. Findings:\n- SKU-1001 recorded at B-03-1 but not found; inventory corrected, task 7 paused for a decision"
+  },
+  {
+   "id": 118,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:37.887199+00:00",
+   "role": "user",
+   "content": "[HARNESS REPLAN] Trigger: stock or task changed: Fulfillment task 7 for order 5008 paused: item_not_found: SKU-1001 not found at B-03-1; counted to 0. Findings:\n- SKU-1001 recorded at B-03-1 but not found; inventory corrected, task 7 paused for a decision\nAvailable now: SKU-1001 2\nAffected subgoals: none in the plan\nRevise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception."
+  },
+  {
+   "id": 119,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:40.432531+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-aa1b75ada6d43947",
+     "type": "function",
+     "function": {
+      "name": "get_shift_state",
+      "arguments": "{\"dispatch_location\": \"DISPATCH-1\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 120,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:40.437577+00:00",
+   "name": "get_shift_state",
+   "role": "tool",
+   "content": "{\"data\": {\"dispatch_location\": \"DISPATCH-1\", \"orders\": [{\"order_id\": 5001, \"priority\": 1, \"status\": \"pending\", \"customer\": \"Customer 5001\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5004, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5004\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5005, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5005\", \"lines\": {\"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5008, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5008\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"inventory_discrepancy,stock_shortage\"}, {\"order_id\": 5011, \"priority\": 2, \"status\": \"pending\", \"customer\": \"Customer 5011\", \"lines\": {\"SKU-1002\": 3, \"SKU-1001\": 3, \"SKU-2002\": 1}, \"not_robot_pickable\": [\"SKU-2002\"], \"flags\": \"manual_only\"}, {\"order_id\": 5010, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5010\", \"lines\": {\"SKU-1001\": 3}, \"flags\": \"stock_shortage\"}, {\"order_id\": 5012, \"priority\": 3, \"status\": \"pending\", \"customer\": \"Customer 5012\", \"lines\": {\"SKU-2006\": 3, \"SKU-2005\": 3}, \"flags\": \"stock_shortage\"}], \"free_stock\": {\"SKU-1001\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-1002\": {\"shelves\": 14, \"receiving\": 0, \"reserved\": 0}, \"SKU-2002\": {\"shelves\": 9, \"receiving\": 0, \"reserved\": 0}, \"SKU-2005\": {\"shelves\": 2, \"receiving\": 0, \"reserved\": 0}, \"SKU-2006\": {\"shelves\": 7, \"receiving\": 0, \"reserved\": 0}}, \"receiving\": {}, \"dispatch_areas\": [{\"id\": \"DISPATCH-1\", \"description\": \"\", \"open_orders\": 7}, {\"id\": \"DISPATCH-2\", \"description\": \"\", \"open_orders\": 3}]}}",
+   "tool_call_id": "chatcmpl-tool-aa1b75ada6d43947"
+  },
+  {
+   "id": 121,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:45.687057+00:00",
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "chatcmpl-tool-8a7e9a770806748c",
+     "type": "function",
+     "function": {
+      "name": "update_plan",
+      "arguments": "{\"action\": \"update\", \"id\": \"o5008\", \"status\": \"done\", \"note\": \"stale event; 5008 already flagged and requeued, no active task\"}"
+     }
+    }
+   ]
+  },
+  {
+   "id": 122,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:45.691273+00:00",
+   "name": "update_plan",
+   "role": "tool",
+   "content": "{\"data\": {\"id\": \"o5008\", \"status\": \"done\"}}",
+   "tool_call_id": "chatcmpl-tool-8a7e9a770806748c"
+  },
+  {
+   "id": 123,
+   "run_id": 8,
+   "created_at": "2026-12-02T09:34:51.418829+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 124,
+   "run_id": 9,
+   "created_at": "2026-12-02T09:34:51.424066+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 8 for order 5009 succeeded."
+  },
+  {
+   "id": 125,
+   "run_id": 9,
+   "created_at": "2026-12-02T09:34:58.052355+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 126,
+   "run_id": 10,
+   "created_at": "2026-12-02T09:34:58.058092+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 9 for order 5014 succeeded."
+  },
+  {
+   "id": 127,
+   "run_id": 10,
+   "created_at": "2026-12-02T09:35:04.623344+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 128,
+   "run_id": 11,
+   "created_at": "2026-12-02T09:35:04.628425+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 10 for order 5015 succeeded."
+  },
+  {
+   "id": 129,
+   "run_id": 11,
+   "created_at": "2026-12-02T09:35:11.063924+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 130,
+   "run_id": 12,
+   "created_at": "2026-12-02T09:35:11.071122+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 11 for order 5016 succeeded."
+  },
+  {
+   "id": 131,
+   "run_id": 12,
+   "created_at": "2026-12-02T09:35:17.307863+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 132,
+   "run_id": 13,
+   "created_at": "2026-12-02T09:35:17.312613+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 12 for order 5003 succeeded."
+  },
+  {
+   "id": 133,
+   "run_id": 13,
+   "created_at": "2026-12-02T09:35:24.272728+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 134,
+   "run_id": 14,
+   "created_at": "2026-12-02T09:35:24.277554+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Fulfillment task 13 for order 5006 succeeded."
+  },
+  {
+   "id": 135,
+   "run_id": 14,
+   "created_at": "2026-12-02T09:35:31.386866+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  },
+  {
+   "id": 136,
+   "run_id": 15,
+   "created_at": "2026-12-02T09:35:31.391724+00:00",
+   "role": "user",
+   "content": "[SYSTEM EVENT] Replenishment task 14 (replenishment 2x SKU-1001 STAGING-1 -> A-01-1) succeeded."
+  },
+  {
+   "id": 137,
+   "run_id": 15,
+   "created_at": "2026-12-02T09:35:37.182391+00:00",
+   "role": "assistant",
+   "content": "- Shipped: 5013, 5002, 5007, 5009, 5014, 5015, 5016, 5003, 5006.\n- Flagged: 5001, 5004, 5005, 5008, 5010, 5012 (stock short); 5011 (manual-only).\n- Receiving put away; shift closed clean."
+  }
+ ]
+}

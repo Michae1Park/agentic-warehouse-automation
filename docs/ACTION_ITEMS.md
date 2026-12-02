@@ -65,7 +65,8 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - 10 seeds × 300 steps found 3 more: a failed move/return left units in the tote (now any failed task returns what it carries; 3 failed returns escalate as `tote_stuck`), and a task's own later pick at an empty bin kept a zeroed reservation (now stranded with the first)
   - Third sweep: cancelling a queued return task (e.g. closing its target bin) dropped the units it carried → cancel now returns what a task carries, not only its picks
   - Not covered yet: agent-loop concurrency (two runs in one conversation) — needs a fake-LLM stress with task events
-- [ ] Seed-0 run 2 on `benchmark-v1` (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
+- [x] Seed-0 run 2 on `benchmark-v1`: 1/10 pass; every other check passes in every case except B1 (9/10) — agent flags short orders instead of requeuing queued lower-priority holders. No software bugs
+- [ ] Next: agent fix for freeing stock held by queued lower-priority orders, then rerun seed 0 (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
