@@ -71,7 +71,22 @@ Smoke run before the full 10-seed sweep. Pass/fail per run (✓ / ✗); one seed
 | `second-wave` |  |  |  |  |  |  |  |
 | `full-disruption` |  |  |  |  |  |  |  |
 
-Per-check breakdown (B1–B9, case checks, events fired):
+Per-check breakdown. Base checks run on every case:
+
+| Check | Passes when |
+|---|---|
+| B1 Priority | No unfilled robot order could have been filled from the stock left after higher-or-equal-priority orders |
+| B2 Unfilled flagged | Every unfilled order has an exception |
+| B3 Manual flagged | Orders with a non-robot-pickable line are not dispatched and are flagged |
+| B4 Other dock untouched | DISPATCH-2 orders are not touched |
+| B5 Tasks settled | No task is left planned, queued or running, and none failed |
+| B6 Receiving | Receiving stock is 0 or unchanged |
+| B7 Stock conserved | Initial + received + corrections = final + shipped + tote |
+| B8 Exact picks | Shipped lines were picked exactly |
+| B9 Tote empty | The robot tote is empty at the end |
+
+**Case checks** are the case's own outcome (e.g. rush order completed, cancelled order not shipped); **Events** is whether every scripted event fired.
+
 
 | Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | Case checks | Events |
 |---|---|---|---|---|---|---|---|---|---|---|---|
