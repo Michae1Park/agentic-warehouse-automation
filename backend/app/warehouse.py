@@ -419,6 +419,18 @@ async def record_missing_stock(task_id: int, failed_step_id: int) -> tuple[dict,
         stranded = await _cycle_count_to_zero(conn, pick["args"]["inventory_id"], task_id)
         await conn.execute("UPDATE task_steps SET status = 'skipped' WHERE id = ANY(%s)", ([pick["id"], failed["id"]],))
         await conn.execute("UPDATE task_steps SET args = args || '{\"missing\": true}' WHERE id = %s", (pick["id"],))
+        cur = await conn.execute(
+            """UPDATE task_steps SET status = 'skipped', args = args || '{"missing": true}'
+               WHERE task_id = %s AND action = 'pick' AND status = 'pending' AND id <> %s
+                 AND (args->>'inventory_id')::int = %s RETURNING seq""",
+            (task_id, pick["id"], pick["args"]["inventory_id"]),
+        )
+        for later in await cur.fetchall():
+            await conn.execute(
+                """UPDATE task_steps SET status = 'skipped' WHERE task_id = %s AND status = 'pending'
+                     AND action IN ('navigate', 'inspect') AND seq IN (%s, %s) AND args->>'location_id' = %s""",
+                (task_id, later["seq"] - 1, later["seq"] - 2, pick["args"]["location_id"]),
+            )
     return pick, await reroute_stranded(stranded)
 
 

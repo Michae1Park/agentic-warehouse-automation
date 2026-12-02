@@ -75,6 +75,8 @@ class Driver:
 
 
 async def tote_violations() -> list[str]:
+    if await fetch_one("SELECT id FROM exceptions WHERE type = 'tote_stuck' AND status = 'open' LIMIT 1"):
+        return []
     robot = await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT)
     tote: dict[str, int] = {}
     for sku in robot["tote"] or []:
@@ -120,8 +122,19 @@ async def quiet() -> None:
         await asyncio.sleep(0.02)
 
 
+async def offending_picks() -> list[str]:
+    rows = await fetch_all(
+        """SELECT t.id, t.kind, t.status AS task, t.error, s.seq, s.status AS step, s.args FROM task_steps s
+           JOIN tasks t ON t.id = s.task_id JOIN inventory i ON i.id = (s.args->>'inventory_id')::int
+           WHERE s.action = 'pick' AND s.status IN ('pending', 'running', 'failed') AND t.status = ANY(%s)
+             AND i.reserved < (s.args->>'quantity')::int - COALESCE((s.args->>'picked')::int, 0)""", list(OPEN_TASK))
+    return [f"  pick {r}" for r in rows]
+
+
 async def violations() -> list[str]:
     found = await support.invariant_violations() + await tote_violations() + await order_violations()
+    if found:
+        found += await offending_picks()
     if not await benchmark_checks._conserved():
         found.append("stock not conserved (B7)")
     return found

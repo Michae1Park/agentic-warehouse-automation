@@ -34,6 +34,26 @@ async def _picked(task_id: int) -> dict[str, int]:
     return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
 
 
+MAX_RETURN_ATTEMPTS = 3
+
+
+async def _return_attempt(task_id: int) -> int:
+    task = await fetch_one("SELECT plan FROM tasks WHERE id = %s", task_id)
+    return int(((task or {}).get("plan") or {}).get("return_attempt", 0))
+
+
+async def _carried(task_id: int) -> dict[str, int]:
+    carried = dict(await _picked(task_id))
+    task = await fetch_one("SELECT plan FROM tasks WHERE id = %s", task_id)
+    for sku, n in ((task or {}).get("plan") or {}).get("returned", {}).items():
+        carried[sku] = carried.get(sku, 0) + n
+    for row in await fetch_all(
+            """SELECT args->>'sku' AS sku, SUM(COALESCE((args->>'stowed')::int, 0))::INT AS n FROM task_steps
+               WHERE task_id = %s AND action = 'stow' GROUP BY 1""", task_id):
+        carried[row["sku"]] = carried.get(row["sku"], 0) - row["n"]
+    return {sku: n for sku, n in carried.items() if n > 0}
+
+
 async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
     robot = await fetch_one("SELECT tote FROM robots WHERE id = %s", robot_id)
     tote = robot["tote"] if robot else []
@@ -41,25 +61,32 @@ async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
     return {sku: n for sku, n in held.items() if n > 0}
 
 
-async def _return_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None,
+async def _return_picks(task_id: int, order_id: int | None, robot_id: str, conversation_id: str | None,
                         cancel: bool = True) -> int | None:
-    picked = await _in_tote(await _picked(task_id), robot_id)
+    picked = await _in_tote(await (_picked(task_id) if cancel else _carried(task_id)), robot_id)
     if cancel:
         await warehouse.cancel_task(task_id)
     if not picked:
+        return None
+    attempt = 1 if cancel else (await _return_attempt(task_id)) + 1
+    if attempt > MAX_RETURN_ATTEMPTS:
+        await warehouse.raise_exception("tote_stuck", f"Robot tote still holds {picked} after {attempt - 1} failed "
+                                        f"returns (task {task_id}); empty it by hand", "critical", task_id=task_id)
         return None
     steps = []
     for sku, n in picked.items():
         target = await _put_away_bin(sku)
         steps += [("navigate", {"location_id": target}), ("stow", {"location_id": target, "sku": sku, "quantity": n})]
+    owner = f"order {order_id}" if order_id else f"task {task_id}"
     async with pool.connection() as conn, conn.transaction():
-        for sku, n in picked.items():
-            await conn.execute("UPDATE order_lines SET picked_qty = GREATEST(picked_qty - %s, 0) "
-                               "WHERE order_id = %s AND sku = %s", (n, order_id, sku))
-        await conn.execute("UPDATE orders SET status = 'pending' WHERE id = %s", (order_id,))
+        if order_id:
+            for sku, n in picked.items():
+                await conn.execute("UPDATE order_lines SET picked_qty = GREATEST(picked_qty - %s, 0) "
+                                   "WHERE order_id = %s AND sku = %s", (n, order_id, sku))
+            await conn.execute("UPDATE orders SET status = 'pending' WHERE id = %s", (order_id,))
         task_id = await warehouse._create_task(
-            conn, "relocation", f"return picked units of order {order_id} to shelves", robot_id, conversation_id,
-            {"returned": picked}, steps)
+            conn, "relocation", f"return picked units of {owner} to shelves", robot_id, conversation_id,
+            {"returned": picked, "return_attempt": attempt}, steps)
     await warehouse.dispatch_task(task_id)
     return task_id
 
@@ -210,5 +237,5 @@ async def release_task(task_id: int, robot_id: str, conversation_id: str | None)
 
 
 
-async def return_failed_picks(task_id: int, order_id: int, robot_id: str, conversation_id: str | None) -> int | None:
+async def return_failed_picks(task_id: int, order_id: int | None, robot_id: str, conversation_id: str | None) -> int | None:
     return await _return_picks(task_id, order_id, robot_id, conversation_id, cancel=False)

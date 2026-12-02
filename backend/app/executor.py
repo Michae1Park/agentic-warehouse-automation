@@ -433,5 +433,4 @@ class TaskExecutor:
         await warehouse.raise_exception(
             failure.code, str(failure), severity="critical", task_id=task["id"], order_id=task["order_id"]
         )
-        if task["order_id"]:
-            await shift.return_failed_picks(task["id"], task["order_id"], task["robot_id"], task.get("conversation_id"))
+        await shift.return_failed_picks(task["id"], task["order_id"], task["robot_id"], task.get("conversation_id"))
