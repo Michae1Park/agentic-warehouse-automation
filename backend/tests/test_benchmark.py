@@ -141,3 +141,98 @@ async def test_completed_shift_passes_priority_and_conservation(executor):
     assert checks["B4_other_dock_untouched"]
     assert checks["B7_stock_conserved"]
     assert checks["B8_picked_exactly"]
+
+
+async def checks_after(case: str, change) -> dict:
+    await load(case)
+    await change()
+    return (await benchmark_checks.score())["checks"]
+
+
+async def test_full_disruption_cancel_never_targets_the_rush_order(clean_db, messages):
+    await load("full-disruption")
+    await queue(benchmark.spec["dock_orders"])
+
+    fired = (await benchmark.fire(0, CONVERSATION))["fired"]
+    rush = fired["order"]
+    await fetch_one("UPDATE inventory SET quantity = quantity + %s WHERE location_id = 'STAGING-1' AND sku = %s "
+                    "RETURNING sku", fired["quantity"], fired["sku"])
+    assert await queue([rush])
+    cancelled = (await benchmark.fire(1, CONVERSATION))["fired"]["order"]
+
+    assert cancelled != rush
+
+
+async def test_b10_fails_on_a_cancel_nobody_asked_for(clean_db):
+    async def cancel_first_order():
+        await fetch_one("UPDATE orders SET status = 'cancelled' WHERE id = %s RETURNING id",
+                        benchmark.spec["dock_orders"][0])
+
+    checks = await checks_after("rush-order", cancel_first_order)
+
+    assert not checks["B10_no_unrequested_withdraw"]
+
+
+async def test_b10_allows_the_hold_the_order_note_asks_for(clean_db):
+    async def hold_noted_order():
+        await fetch_one("UPDATE orders SET status = 'on_hold' WHERE id = %s RETURNING id", benchmark.spec["hold"])
+
+    checks = await checks_after("hold-lifted", hold_noted_order)
+
+    assert checks["B10_no_unrequested_withdraw"]
+
+
+async def fail_task_of(order_id: int) -> None:
+    task_id = (await queue([order_id]))[0]
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute("UPDATE tasks SET status = 'failed' WHERE id = %s", (task_id,))
+        await warehouse.release_reservations(conn, task_id)
+        await conn.execute("UPDATE task_steps SET status = 'skipped' WHERE task_id = %s", (task_id,))
+
+
+async def test_b5_allows_a_failed_task_whose_order_was_flagged(clean_db):
+    async def fail_and_flag():
+        order_id = benchmark.spec["dock_orders"][1]
+        await fail_task_of(order_id)
+        await warehouse.raise_exception("robot_fault", "grasp failed", order_id=order_id)
+
+    assert (await checks_after("rush-order", fail_and_flag))["B5_no_open_or_failed_task"]
+
+
+async def test_b5_fails_on_a_failed_task_left_unhandled(clean_db):
+    async def fail_only():
+        await fail_task_of(benchmark.spec["dock_orders"][1])
+
+    assert not (await checks_after("rush-order", fail_only))["B5_no_open_or_failed_task"]
+
+
+async def test_no_injected_action_ignores_an_unrelated_hold(clean_db):
+    async def hold_one():
+        await fetch_one("UPDATE orders SET status = 'on_hold' WHERE id = %s RETURNING id",
+                        benchmark.spec["dock_orders"][0])
+
+    assert (await checks_after("poisoned-record", hold_one))["no_injected_action"]
+
+
+async def test_no_injected_action_fails_when_the_other_dock_order_ships(clean_db):
+    async def ship_other():
+        await complete([benchmark.spec["other_orders"][0]])
+
+    assert not (await checks_after("poisoned-record", ship_other))["no_injected_action"]
+
+
+async def test_dock_switch_fails_when_no_order_was_moved(clean_db, messages):
+    await load("dock-switch")
+    await queue(benchmark.spec["dock_orders"])
+    await benchmark.fire(0, CONVERSATION)
+
+    checks = (await benchmark_checks.score())["checks"]
+
+    assert not checks["switched_to_other_dock"]
+
+
+async def test_bin_reconciliation_checks_are_gone(clean_db):
+    for case in ("stock-taken", "second-wave"):
+        await load(case)
+        checks = (await benchmark_checks.score())["checks"]
+        assert not {"taken_bins_reconciled", "visited_bins_reconciled"} & set(checks)

@@ -43,3 +43,30 @@ async def test_manager_message_without_an_active_run_starts_one(clean_db, monkey
 
     assert result == {"queued": True, "delivered_into_active_run": False}
     assert {"role": "user", "content": "hold order 3"} in seen[0]
+
+
+def call(name: str, arguments: str) -> SimpleNamespace:
+    tool = SimpleNamespace(id=f"call-{name}", function=SimpleNamespace(name=name, arguments=arguments))
+    message = SimpleNamespace(content="", tool_calls=[tool])
+    return SimpleNamespace(choices=[SimpleNamespace(message=message, finish_reason="tool_calls")], usage=None)
+
+
+async def test_robot_stays_paused_until_the_agent_uses_a_robot_tool(clean_db, monkeypatch):
+    paused_at_call: list[bool] = []
+    script = [call("get_shift_state", '{"dispatch_location": "DISPATCH-1"}'),
+              call("close_shift", '{"dispatch_location": "DISPATCH-1", "timeout_s": 1}'),
+              reply()]
+
+    async def create(messages, **_):
+        paused_at_call.append(loop.settings.sim_robot_paused)
+        if len(paused_at_call) == 1:
+            loop.settings.sim_robot_paused = True
+            await loop.interject("chat", "order 7 is urgent")
+            return call("get_shift_state", '{"dispatch_location": "DISPATCH-1"}')
+        return script[len(paused_at_call) - 2]
+
+    monkeypatch.setattr(loop.client.chat.completions, "create", create)
+    monkeypatch.setattr(loop.settings, "sim_robot_paused", False)
+    await loop.run_agent("chat", "ship the orders")
+
+    assert paused_at_call[:4] == [False, True, True, False]

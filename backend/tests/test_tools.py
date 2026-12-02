@@ -392,3 +392,19 @@ async def test_plan_template_states_facts_not_allocation(clean_db):
 async def test_execute_tools_wait_for_a_plan(clean_db):
     assert "update_plan" in await decomposition.gate(CONVERSATION, "fulfill_orders")
     assert await decomposition.gate(CONVERSATION, "get_shift_state") is None
+
+
+async def test_move_stock_timeout_names_the_paused_task_blocking_the_queue(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await set_stock("SKU-1002", {"A-02-1": 1, "STAGING-1": 2})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    paused = await dispatch(1)
+    await drain(executor)
+
+    result = await inventory_tools.move_stock(CONTEXT, "SKU-1002", "STAGING-1", 2, timeout_s=1)
+
+    assert result["status"] == "timeout"
+    blocker = result["pending"]["blockers"][0]
+    assert blocker["code"] == "queue_blocked"
+    assert f"paused task {paused}" in blocker["detail"]
