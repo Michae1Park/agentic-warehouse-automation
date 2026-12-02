@@ -71,9 +71,9 @@ Base checks, run on every case:
 
 **Case checks** are the case's own outcome (e.g. rush order completed, cancelled order not shipped); **Events** is whether every scripted event fired.
 
-### Run 2: seed 0, after the bug fixes (2026-12-02)
+### Run 2: seed 0, frozen environment `benchmark-v1` (2026-12-02)
 
-Scored with the current checks: B1–B10, `taken_bins_reconciled` and `visited_bins_reconciled` dropped, `switched_to_other_dock` requires a moved order.
+First run on the frozen environment (stress gate passed: 100/100 random-agent runs, 24/24 agent-loop runs). Scored with the current checks: B1–B10, `taken_bins_reconciled` and `visited_bins_reconciled` dropped, `switched_to_other_dock` requires a moved order.
 
 | Case | Pass | Checks passed | Failed checks | Ending | Tool calls | Tokens (k) | Wall (min) |
 |---|---|---|---|---|---|---|---|
@@ -112,6 +112,13 @@ Scored with the current checks: B1–B10, `taken_bins_reconciled` and `visited_b
 | B5 allows a failed task whose order was later completed or flagged | Check change |
 | B10 added: no cancel or hold unless a note or the manager asks | Check change |
 | Bin-reconciliation checks dropped; dock-switch needs a moved order | Check change |
+| A failed task's picked units return to the shelves and its order reopens; units a failed or cancelled return carries are returned again (3 attempts, then `tote_stuck`) | Software bug |
+| A failed task released its unvisited picks' reservations after skipping them, so they leaked | Software bug |
+| A pick that finds an empty bin strands every pick its task still has at that bin | Software bug |
+| Robot tools that time out behind a paused task report `queue_blocked` with that task | Software bug |
+| `report_exception` rejects an unknown order instead of crashing | Software bug |
+| One robot executor per database (an old backend in graceful shutdown ran tasks and agent runs in parallel); cancelled runs close | Software bug |
+| Runner stops when the agent is done and the queue is blocked; records overlapping runs | Runner bug |
 
 ### Run 1: seed 0, before the fixes (2026-12-02)
 

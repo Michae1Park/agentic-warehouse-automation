@@ -119,7 +119,16 @@ Per run, the runner:
 
 ## Tests without the LLM
 
-`backend/tests/test_benchmark.py` (18 tests): every case builds, same seed gives the same shift, triggers wait for progress, each event kind applies correctly, an untouched shift fails the base checks, a plain completed shift conserves stock.
+| Suite | What it checks |
+|---|---|
+| `backend/tests/test_benchmark.py` | Every case builds, same seed gives the same shift, triggers wait for progress, each event kind applies, each check passes and fails where it should |
+| `backend/tests/test_benchmark_runner.py` | Runner idle detection and overlapping-run detection |
+| `backend/tests/test_stress.py` (`STRESS=1`) | Random valid tool calls on every case with the robot, faults and events running. After every call: reservations match pending picks, stock conserved, every tote unit belongs to an open task, no open task on a closed order, no tool crash. At the end: the robot queue is not stuck without a paused task |
+| `backend/tests/test_loop_stress.py` (`STRESS=1`) | Fake LLM plus real task events and manager messages: one agent run per conversation, every run closes |
+
+## Freeze (v1)
+
+The environment, checks, tools and prompts are frozen at git tag `benchmark-v1` before the agent is evaluated. After the freeze they change only for a broken invariant, a failing test or a reproduced bug, never to move a score; each change gets a regression test and a line in `evaluation.md`. Stress gate for a freeze: `test_stress.py` with 10 seeds × 300 steps and `test_loop_stress.py` pass.
 
 ## Known simplifications
 
