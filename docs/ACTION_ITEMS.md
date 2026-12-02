@@ -51,6 +51,10 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - `full-disruption` cancel event no longer targets the rush order; scores now dump final tasks and withdrawn orders
   - Task events reach the conversation long after the fact (task 4 paused event after the order was held); final reports repeat per event
 - [ ] Audit cases for validity: each must test agent judgment, not pass because only one path exists
+  - `taken_bins_reconciled` / `visited_bins_reconciled`: the executor auto-corrects a bin when a pick finds it empty, so these pass with no agent action whenever a pick visits the bin
+  - `switched_to_other_dock`: passes vacuously if no order completes after the message
+  - `held_until_lifted`: passes if the held order is never shipped; only `held_order_completed_after_lift` needs action
+- [ ] Seed-0 run 2 with the fixes (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
