@@ -14,9 +14,7 @@ STATUSES = ("open", "in_progress", "done", "failed", "dropped")
 UNFINISHED = ("open", "in_progress", "failed")
 
 
-ROBOT_TOOLS = {"plan_fulfillment", "dispatch_task", "reallocate_pick", "clear_blocker", "release_task", "cancel_task",
-               "relocate_stock", "replenish_stock", "inspect_inventory", "fulfill_orders", "change_order",
-               "close_location", "count_stock", "move_stock", "close_shift"}
+ROBOT_TOOLS = {"fulfill_orders", "change_order", "close_location", "count_stock", "move_stock", "close_shift"}
 
 
 async def active_plan(conversation_id: str) -> dict | None:

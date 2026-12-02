@@ -1,4 +1,3 @@
-import json
 import re
 
 from ...config import settings
@@ -6,7 +5,10 @@ from ...db import fetch_all, fetch_one
 from . import decomposition, memory
 
 
-STOCK_TOOLS = {"plan_fulfillment", "reallocate_pick", "move_stock"}
+SETTLED_CODES = {"short_stock", "manual_only", "not_open", "wrong_dock"}
+
+
+SETTLED_CHECKS = {"order_flagged", "order_withheld", "order_untouched"}
 
 
 SKU_PATTERN = re.compile(r"SKU-\d+")
@@ -70,19 +72,26 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
     return "\n".join(lines)
 
 
+async def _unexpected(conversation_id: str, blockers: list[dict]) -> list[dict]:
+    plan = await decomposition.active_plan(conversation_id)
+    if not plan:
+        return blockers
+    checks = {s["order_id"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"]) if s["order_id"]}
+    return [b for b in blockers
+            if not (b["code"] in SETTLED_CODES and checks.get(b["item"]) in SETTLED_CHECKS)]
+
+
 async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) -> str | None:
     if name in decomposition.PLAN_TOOL_NAMES:
         return None
-    if name in STOCK_TOOLS and "error" in outcome and "robot-pickable" not in outcome["error"]:
-        try:
-            parsed = json.loads(args or "{}")
-        except json.JSONDecodeError:
-            parsed = {}
-        order_ids = [parsed.get("order_id")]
-        if parsed.get("task_id"):
-            task = await fetch_one("SELECT order_id FROM tasks WHERE id = %s", parsed["task_id"])
-            order_ids.append(task and task["order_id"])
-        return await trigger(conversation_id, f"{name} failed: {outcome['error']}", order_ids=order_ids)
+    result = outcome.get("result")
+    if isinstance(result, dict) and result.get("status") in ("partial", "blocked"):
+        unexpected = await _unexpected(conversation_id, result["pending"]["blockers"])
+        if unexpected:
+            detail = "; ".join(f"{b['item']} {b['code']}" + (f" ({b['detail']})" if b["detail"] else "")
+                               for b in unexpected)
+            return await trigger(conversation_id, f"{name} {result['status']}: {detail}",
+                                 order_ids=[b["item"] for b in unexpected if isinstance(b["item"], int)])
     plan = await decomposition.active_plan(conversation_id)
     if not plan or plan["needs_revision"]:
         return None

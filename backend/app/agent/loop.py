@@ -3,6 +3,7 @@ import json
 import logging
 import time
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 from openai import AsyncOpenAI
@@ -14,7 +15,8 @@ from ..shift import Interrupted
 from ..warehouse import WarehouseError
 from . import guard
 from .harness import decomposition, feedback, memory, verification
-from .tools import TOOLS_BY_NAME, ToolContext, graph, visible_tools
+from .tools import TOOL_SCHEMAS, TOOLS_BY_NAME, ToolContext
+from .tools.base import blocked
 from .trace import Tracer
 
 log = logging.getLogger(__name__)
@@ -57,12 +59,7 @@ async def _call_tool(ctx: ToolContext, name: str, raw_args: str) -> dict:
         return {"error": f"unknown tool {name}"}
     try:
         args = json.loads(raw_args or "{}")
-        if tool.group:
-            await graph.open_group(ctx.conversation_id, tool.group)
-        outcome = {"result": await tool.handler(ctx, **args)}
-        if tool.next:
-            outcome["next_tools"] = list(tool.next)
-        return outcome
+        return {"result": await tool.handler(ctx, **args)}
     except WarehouseError as err:
         return {"error": str(err)}
     except Interrupted:
@@ -254,7 +251,7 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             response = await client.chat.completions.create(
                 model=settings.llm_model,
                 messages=request,
-                tools=[tool.schema() for tool in await visible_tools(conversation_id)],
+                tools=TOOL_SCHEMAS,
                 temperature=settings.agent_temperature,
                 extra_body=_thinking_options(),
             )
@@ -328,7 +325,7 @@ async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, nam
     if refusal:
         span.attributes["blocked"] = "harness_gate"
         return {"error": refusal}
-    if guard.needs_approval(name):
+    if await guard.needs_approval(name, _args(raw)):
         async with tracer.span("approval", name, parent=span) as approval:
             decision = await guard.request_approval(run_id, ctx.conversation_id, name, raw)
             approval.attributes["decision"] = decision
@@ -336,8 +333,9 @@ async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, nam
                 approval.status = "error"
         if decision != "approved":
             span.attributes["blocked"] = f"approval_{decision}"
-            return {"error": f"operator {decision} this {name} call; do not retry it, report back instead"}
-    return await _call_tool(ctx, name, raw)
+            return {"result": blocked(name, "approval_denied",
+                                      f"operator {decision} this {name} call; nothing changed; do not retry it, report back instead")}
+    return await _call_tool(replace(ctx, tracer=tracer, span=span), name, raw)
 
 
 RESUME_MESSAGE = (
