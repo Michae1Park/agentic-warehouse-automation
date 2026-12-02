@@ -37,7 +37,8 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 - [ ] Oracle check `test_benchmark_oracle.py` (`ORACLE=1`): uncommitted scripted policy to check cases are solvable (not a gate; `benchmark.md` lists no solvability proof as a limitation). 2026-12-02 seeds 0–2: 30 failed, 4 errors — not yet known whether policy or case is at fault
 - [x] Run all 10 cases × seed 0: 0/10 pass, B1 fails 8/10, B6 4/10 (`evaluation.md`)
 - [ ] Fix `full-disruption`: cancel event must not target the rush order (seed 0 cancels 5101)
-- [ ] Triage seed-0 failures from traces (B1, B6 first)
+- [ ] Audit seed-0 (2026-12-02): every failure traced to agent limitation or software/benchmark bug; fix bugs so only true agent limitations fail
+- [ ] Audit cases for validity: each must test agent judgment, not pass because only one path exists
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
