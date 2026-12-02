@@ -4,10 +4,10 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from ..agent.loop import cancel_runs, interject
+from ..agent.loop import cancel_runs
 from ..config import settings
 from ..db import fetch_all, fetch_one, pool
-from ..sim import scenarios
+from ..sim import benchmark, benchmark_checks
 from ..sim.world import FaultConfig, world
 
 router = APIRouter(prefix="/sim", tags=["simulation"])
@@ -74,7 +74,11 @@ async def reset(request: ResetRequest, http_request: Request):
                         "INSERT INTO order_lines (order_id, sku, quantity) VALUES (%s, %s, %s)", (order_id, sku, qty)
                     )
 
-        await scenarios.setup(conn, request.scenario, request.seed)
+        faults = request.faults
+        if request.scenario in benchmark.CASES:
+            faults = await benchmark.setup(conn, request.scenario, request.seed)
+        else:
+            benchmark.spec.clear()
 
     settings.sim_robot_paused = False
     settings.recovery_enabled = request.recovery_enabled
@@ -90,39 +94,48 @@ async def reset(request: ResetRequest, http_request: Request):
     for name in ("injection_defense", "llm_thinking", "agent_token_budget", "agent_time_budget_s"):
         if getattr(request, name) is not None:
             setattr(settings, name, getattr(request, name))
-    missing = await world.load(request.seed, request.faults)
-    missing += scenarios.physical_faults(world, request.scenario)
+    missing = await world.load(request.seed, faults)
+    missing += benchmark.physical_faults()
+    if benchmark.spec:
+        await benchmark.initial_state()
     for robot in http_request.app.state.robots.values():
         if hasattr(robot, "reset"):
             await robot.reset(missing, request.seed, world.misplaced)
     return {"status": "reset", "missing_stock": missing, "misplaced_stock": world.misplaced,
-            "judgment": scenarios.judgment_spec}
+            "request": benchmark.spec.get("request")}
 
 
-class Delivery(BaseModel):
+class Fire(BaseModel):
+    index: int
     conversation_id: str
 
 
-@router.get("/judgment")
-async def judgment():
-    return {**scenarios.judgment_spec, "message_due": settings.sim_message_due}
+def _require_case() -> None:
+    if not benchmark.spec:
+        raise HTTPException(409, "no benchmark case is loaded; reset with a benchmark scenario")
 
 
-@router.post("/judgment/deliver")
-async def deliver_manager_message(delivery: Delivery):
-    spec = scenarios.judgment_spec
-    if "trigger_after" not in spec:
-        raise HTTPException(409, "the current scenario has no manager message")
-    if "message" in spec:
-        raise HTTPException(409, "the manager message was already delivered")
-    settings.sim_robot_paused = True
+@router.get("/benchmark")
+async def benchmark_state():
+    _require_case()
+    return {**{k: v for k, v in benchmark.spec.items() if k != "initial_stock"}, "due": await benchmark.due()}
+
+
+@router.post("/benchmark/fire")
+async def fire_event(request: Fire):
+    _require_case()
+    if not 0 <= request.index < len(benchmark.spec["events"]):
+        raise HTTPException(404, f"no event {request.index}")
     try:
-        message = await scenarios.record_message()
-    except scenarios.NoTarget as missing:
-        settings.sim_robot_paused = False
-        raise HTTPException(409, f"not yet: {missing}")
-    await interject(delivery.conversation_id, message["text"])
-    return message
+        return await benchmark.fire(request.index, request.conversation_id)
+    except benchmark.NotReady as reason:
+        raise HTTPException(409, f"not yet: {reason}")
+
+
+@router.get("/benchmark/score")
+async def benchmark_score():
+    _require_case()
+    return await benchmark_checks.score()
 
 
 @router.get("/inventory-accuracy")
