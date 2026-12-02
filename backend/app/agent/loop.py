@@ -26,6 +26,7 @@ GENERAL_RULES = (PROMPTS / "general_rules.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
 POLICIES = (PROMPTS / "policies.md").read_text().strip()
 TOOL_GUIDE = (PROMPTS / "tools.md").read_text().strip()
+ROBOT_TOOLS = {"fulfill_orders", "close_shift", "count_stock", "move_stock"}
 
 
 def system_prompt() -> str:
@@ -291,6 +292,8 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         injections = []
         for call in choice.tool_calls:
             name, raw = call.function.name, call.function.arguments
+            if answering_manager and name in ROBOT_TOOLS:
+                settings.sim_robot_paused = answering_manager = False
             started = time.perf_counter()
             async with tracer.span("tool", name, arguments=_args(raw), tier=guard.tier(name)) as span:
                 outcome = await _guarded_call(ctx, run_id, tracer, span, name, raw)
@@ -307,8 +310,6 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             stats["tool_ms"] += int((time.perf_counter() - started) * 1000)
             stats["tool_calls"] += 1
             await add({"role": "tool", "tool_call_id": call.id, "name": name, "content": _dump(outcome)})
-        if answering_manager:
-            settings.sim_robot_paused = answering_manager = False
         for injection in injections[-1:]:
             await tracer.event("harness", "tool_hint")
             await add({"role": "user", "content": injection})
