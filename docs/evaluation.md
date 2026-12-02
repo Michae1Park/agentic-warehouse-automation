@@ -1,0 +1,80 @@
+# Evaluation
+
+How the agent is evaluated, what is measured, and the results. Cases, fixtures and how to run them are in [`benchmark.md`](benchmark.md).
+
+## Goal
+
+Measure whether the agent itself can run a long, changing, failure-prone warehouse shift end to end, with generic tools only. Three properties are tested together in every case:
+
+| Property | Why it matters | How the benchmark covers it |
+|---|---|---|
+| Long execution chains | Errors compound over dozens of dependent steps; context fills and must be compacted | 16+ orders sharing scarce stock, 20–50+ tool calls; `second-wave` adds 8 orders |
+| Dynamic conditions | The plan made at the start goes stale | Rush orders, deliveries, priority changes, cancellations, hold lifts, dock switch |
+| Unexpected failures | Records and the physical world disagree; tools report partial outcomes | Phantom and taken stock, grasp failures, misplaced stock, adversarial tool output |
+
+## Methodology
+
+| Item | Choice | Reason |
+|---|---|---|
+| System under test | One configuration: the agent with its harness and 10 generic tools | Earlier ablation rows and solver ceilings measured the solver, not the agent |
+| No answer sheet | No tool allocates across orders or runs the shift; the prompt states end-state policies, not step recipes | Recipes and solvers inflated v1 scores; a solver also stops scaling at 500 operations |
+| Environment | Local backend + Postgres + mock robot with a simulated physical world; no Isaac Sim | Isolates planning, state tracking and tool decisions; fast and deterministic |
+| Seeds | 10 per case; seed fixes fixture, faults, event targets and phrasing | Same situation for every rerun; two phrasings test robustness to wording |
+| Progress-triggered events | Fire after the Nth completed order (or first flag, or settled wave), between robot tasks | Every run meets the event at a comparable point, regardless of agent speed |
+| Ground truth | SQL over the final database plus the physical world; no LLM judge | Checks are exact and reproducible; physical stock catches records the agent never fixed |
+| Pass | A run passes only if every base and case check passes | A shift with one wrong shipment is a failed shift |
+
+## Metrics
+
+| Metric | Definition |
+|---|---|
+| Pass rate | Runs with all checks passing / runs, per case, with a 95% Wilson interval |
+| Check rate | Passing checks / all checks, per case; shows partial competence |
+| Most failed checks | The three checks that failed most often per case |
+| Tool calls | Mean agent tool calls per run |
+| Tokens | Mean prompt + completion tokens per run (k) |
+| Wall time | Mean minutes per run at `--time-scale 20` |
+| Ending | `completed`, `idle_with_events_pending`, `timeout` |
+| Stop reasons | Run endings from the agent loop (`completed`, `step_limit`, budget) |
+
+Checks are listed in [`benchmark.md`](benchmark.md): base checks B1–B9 on every case, case checks for each event, and `events_fired`.
+
+### Failure analysis
+
+Each failed run is read from its trace (`eval/results/benchmark/runs/<case>-<seed>.json`) and tagged:
+
+| Tag | Meaning |
+|---|---|
+| Missed detection | A fault or event was never noticed (e.g. silent stock loss, poisoned record) |
+| Wrong recovery | Noticed, but the response was wrong (flagged instead of preempting, retried a denied call) |
+| Constraint broken | A policy was violated (priority, partial fill, other dock, manual item) |
+| Stale state | Acted on stock or status the agent had seen before it changed |
+| Gave up | Stopped with open work it could still do |
+| Timeout | Ran out of steps or wall time |
+
+## Results
+
+Not run yet. The first full run (10 cases × 10 seeds) goes here, with the per-case table produced by `eval/benchmark.py`:
+
+| Case | Pass | 95% CI | Check rate | Most failed checks | Tool calls | Tokens (k) | Wall (min) |
+|---|---|---|---|---|---|---|---|
+| — | — | — | — | — | — | — | — |
+
+## Iteration protocol
+
+1. Run all cases and tag every failure.
+2. Fix the most common failure in the agent, harness, prompts or tools, staying within the design rule (no solver, no case-specific logic).
+3. Rerun and record the new table here with the change that produced it.
+4. After a few rounds, failures that remain are reported as limitations.
+
+## History: evaluation v1 (archived)
+
+Archived in `archive/eval_v1/` on 2026-12-02. It used `stress` / `stress_xl` shifts, judgment and injection scenarios, and crash-recovery tests.
+
+| Configuration (`stress_xl`) | Pass | Tool calls |
+|---|---|---|
+| General agent, no harness | 1/10 | 101 |
+| General agent, full harness | 1/10 | 171 |
+| Full harness + `plan_shift` solver + shift closer | 10/10 | 17 |
+
+Lesson: the general harness fixed follow-through (flagging, no paused tasks) but not judgment; the near-perfect rows came from the solver doing the allocation. That is why the solver was removed and the benchmark rebuilt around the agent alone.

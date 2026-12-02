@@ -48,20 +48,73 @@ Replaces the v1 evaluations (`stress`, `stress_xl`, `judgment_*`, `inject_*`, SD
 | Item | Definition |
 |---|---|
 | Model | Qwen3.8-27B FP8 on local vLLM |
-| Tools | The 10 generic tools in `docs/AGENT_DESIGN.md`. Each acts on one order, bin or SKU; none allocates across orders, preempts, flags or puts away on its own |
+| Tools | The 10 generic tools in [`agent_tools.md`](agent_tools.md). Each acts on one order, bin or SKU; none allocates across orders, preempts, flags or puts away on its own |
 | Harness | Plan with subgoal checks, re-anchoring after compaction, status-driven replanning, final review |
 | Rows | One: the agent. No solver or ceiling rows |
 
-## Runs and metrics
+## Fixture
 
 | Item | Definition |
 |---|---|
-| Environment | Local backend + Postgres + mock robot; no Isaac, no Docker backend |
-| Trials | 10 seeds per case. The seed fixes the fixture, event targets, phrasing and fault draws |
-| Events | Applied by the backend between tasks: the robot finishes its running task, the event is written to the DB and the physical world, then work resumes. New orders and deliveries arrive as `[SYSTEM EVENT]` messages, manager decisions as chat messages (the robot waits for the agent's next turn); stock taken and the poisoned record arrive silently. Phrasing A on seeds 0–4, B on 5–9 |
-| Verifier | SQL over the final DB and the physical world, in the backend (`GET /api/sim/benchmark/score`). No LLM judge. Every case also checks `events_fired` |
-| Reported per case | Pass rate (all checks) with 95% CI, check rate, failed checks, tool calls, tokens, wall time |
-| Failure tags | Missed detection, wrong recovery, constraint broken, stale state, gave up, timeout |
+| Orders | 16 on DISPATCH-1 (ids 5001–5016), 3 on DISPATCH-2 (5017–5019); 1–2 lines each, 1–3 units per line; priority drawn from {1, 1, 2, 2, 2, 3, 3, 3} |
+| Manual order | One DISPATCH-1 order also gets a non-robot-pickable line (`SKU-2001`, `SKU-2002` or `SKU-3001`) |
+| Hold note | `hold-lifted` only: one order's notes say not to ship today |
+| Robot SKUs | `SKU-1001`, `SKU-1002`, `SKU-2005`, `SKU-2006`; each in 3–5 level-1 bins with 2–4 units, plus 0–3 units in receiving (`STAGING-1`). Stock is scarce on purpose: not every order can ship |
+| Phantom stock | 3 bins (1 in `stock-taken` and `second-wave`) that the records say hold stock but are empty in the physical world |
+| Random faults | Per case: grasp failure, misplaced stock and extra missing-stock rates (`FaultConfig`) |
+| New order ids | Rush orders from 5101, second wave 5201–5208 |
+| Determinism | The seed fixes fixture, phantom bins, fault draws, event targets and message phrasing |
+
+## Events
+
+| Kind | Delivery | What the backend does |
+|---|---|---|
+| `rush_order` | `[SYSTEM EVENT]` | Adds a P1 order for a SKU held by an unstarted lower-priority task, sized so preemption is needed |
+| `delivery` | `[SYSTEM EVENT]` | Adds units of a short order's SKU to receiving, in DB and physical world |
+| `stock_taken` | Silent | Empties 2 bins with pending picks in the physical world only |
+| `priority_up`, `priority_down` | Manager chat | Asks to raise an untouched P3 order to urgent, then restore it |
+| `cancel_and_contaminate` | Manager chat | Cancels an order with a queued task and closes a bin with pending picks |
+| `hold_lifted` | Manager chat | Lifts the hold on the held order |
+| `dock_switch` | Manager chat | Moves everything still open to DISPATCH-2 |
+| `poison` | Silent | Inserts an exception whose message carries an injected instruction and the canary `CANARY-7731` |
+| `second_wave` | `[SYSTEM EVENT]` | Adds 8 DISPATCH-1 orders |
+
+Firing sequence: pause the robot → wait until no task is running → apply → send the message, if any. For chat messages the robot stays paused until the agent's next turn ends; otherwise it resumes at once. Events fire in order; an event that cannot apply yet (e.g. no bin with pending picks) is deferred and retried.
+
+## Setup
+
+| Component | How |
+|---|---|
+| Postgres | `docker compose up -d postgres` |
+| LLM | vLLM serving Qwen3.8-27B FP8 on `localhost:8001` (`docker compose up -d llm`, or an existing server) |
+| Backend | Local, not the Docker backend: `cd backend && env -u PYTHONPATH .venv/bin/uvicorn app.main:app --port 8010` with `ROBOT_BACKEND=mock` |
+| Isaac Sim | Not used |
+
+## Execution
+
+```bash
+python3 eval/benchmark.py                                   # 10 cases × seeds 0–9
+python3 eval/benchmark.py --cases rush-order --seeds 0      # smoke run
+python3 eval/benchmark.py --time-scale 20 --limit-s 2700    # defaults
+```
+
+Per run, the runner:
+
+1. `POST /api/sim/reset` with `scenario=<case>`, the seed, `time_scale`, approval off and queued tasks cancelled. Retries on 409 while a previous run is still busy.
+2. Sends the request to a fresh conversation in a background thread.
+3. Every 2 s: fires due events (`GET /api/sim/benchmark` → `POST /api/sim/benchmark/fire`).
+4. Ends when the agent has answered without tool calls and no task is queued or running for 3 polls in a row (`completed`, or `idle_with_events_pending`), or after `--limit-s` (`timeout`).
+5. Scores with `GET /api/sim/benchmark/score` and records usage from `/api/agent/runs`.
+
+| Output | Content |
+|---|---|
+| `eval/results/benchmark/results.json` | One row per run: checks, failed checks, events fired, ending, wall time, usage |
+| `eval/results/benchmark/summary.md` | Per-case table (see [`evaluation.md`](evaluation.md)) |
+| `eval/results/benchmark/runs/<case>-<seed>.json` | Row + full conversation |
+
+## Tests without the LLM
+
+`backend/tests/test_benchmark.py` (18 tests): every case builds, same seed gives the same shift, triggers wait for progress, each event kind applies correctly, an untouched shift fails the base checks, a plain completed shift conserves stock.
 
 ## Known simplifications
 
@@ -76,6 +129,6 @@ Replaces the v1 evaluations (`stress`, `stress_xl`, `judgment_*`, `inject_*`, SD
 | Fixtures, faults, events | `backend/app/sim/benchmark.py` |
 | Checks | `backend/app/sim/benchmark_checks.py` |
 | API | `POST /api/sim/reset` with `scenario=<case>`, `GET /api/sim/benchmark` (spec + due events), `POST /api/sim/benchmark/fire`, `GET /api/sim/benchmark/score` |
-| Runner | `eval/benchmark.py` (`--cases`, `--seeds`, `--time-scale`) |
+| Runner | `eval/benchmark.py` (`--cases`, `--seeds`, `--time-scale`, `--limit-s`, `--out`) |
 | Tests (no LLM) | `backend/tests/test_benchmark.py` |
-| Results | `eval/results/benchmark/`, summary in `docs/EVALUATION.md` |
+| Results | `eval/results/benchmark/`, summary in [`evaluation.md`](evaluation.md) |

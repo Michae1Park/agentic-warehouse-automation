@@ -1,10 +1,10 @@
 # Action Items
 
-Running checklist for the Agentic Warehouse Automation demo. Benchmark spec in `docs/BENCHMARK.md`, results in `eval/results/benchmark/`; evaluation v1 is archived in `archive/eval_v1/`; history is in git.
+Running checklist for the Agentic Warehouse Automation demo. Docs: `agent_design.md`, `control_flow.md`, `agent_tools.md`, `evaluation.md`, `benchmark.md`; results in `eval/results/benchmark/`; evaluation v1 is archived in `archive/eval_v1/`; history is in git.
 
 ## Now — Agent architecture (2026-12-01)
 
-Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools on demand through a tool graph, harness grouped by category.
+Design (now in `docs/agent_design.md`): inspect → execute macro tools, micro tools on demand through a tool graph, harness grouped by category.
 
 - [x] 1. Drop ablation switches (H1–H4 flags, recipes, policies, allocator, preview, closeout, solvers); one final configuration
 - [x] 2. Tool registry and graph: `agent/tools/` package, micro groups opened on demand, `next_tools` on micro results
@@ -14,7 +14,7 @@ Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools o
 
 ## Now — Tools v2: one tool, one task (2026-12-02)
 
-Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro tools become internal steps.
+Design in `docs/agent_tools.md` (Tools v2). 10 coarse tools in 4 domains; micro tools become internal steps.
 
 - [x] 1. Remove the micro tier from the model: `open_tools`, `graph.py`, `Tool.group`/`next`, `needs_decision`; tools split by domain
 - [x] 2. Result envelope with per-item changes and reason codes on every tool that changes state
@@ -26,7 +26,7 @@ Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro
 
 ## Now — Shift Benchmark, generic tools v3 (2026-12-02)
 
-Spec in `docs/BENCHMARK.md`, tools in `docs/AGENT_DESIGN.md` (Tools v3). `plan_shift`, the closer and ceiling rows are removed; one agent row only.
+Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_shift`, the closer and ceiling rows are removed; one agent row only.
 
 - [x] 1. Archive v1 evaluation in `archive/eval_v1/`: old scenarios, judgment message plumbing, solver and replay tests, `agent_eval.py`, `business_metrics.py`, `injection_eval.py`, `durability_eval.py`, old results, long-horizon, SD and reliability docs
 - [x] 2. Remove `plan_shift`, `decide`, `allocate_preview` and the closer from `shift.py`
@@ -35,7 +35,7 @@ Spec in `docs/BENCHMARK.md`, tools in `docs/AGENT_DESIGN.md` (Tools v3). `plan_s
 - [x] 5. Runner and scorer `eval/benchmark.py` (B1–B9 + case checks)
 - [x] 6. Tests without the LLM: `test_benchmark.py` (18), `test_tools.py` (29); all backend tests pass
 - [ ] Smoke-run one case end to end (`python3 eval/benchmark.py --cases rush-order --seeds 0`; needs the local backend on :8010 and vLLM)
-- [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/EVALUATION.md`
+- [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
 ## Open items

@@ -1,22 +1,20 @@
-# Agent Design
+# Agent Tools
 
-## Compass
+10 tools in 4 domains, plus the integrations they sit on. Code: `backend/app/agent/tools/`.
 
-The agent repeats five steps. Each harness category owns one or more of them.
+## Design rule
 
-| # | Step | Owner |
+A tool may hide fixed internal steps, but it acts on **one order, bin or SKU**, runs the same steps in every scenario, and returns **facts, not decisions**. Everything that compares orders (which ship, who gets scarce stock, what to preempt, flag or put away, when the shift is done) is the agent's job.
+
+Why: tools v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template. It read the whole dock and decided allocation, priority, preemption, flagging and put-away for every order: the answer sheet for the benchmark, and work that grows with the horizon. v3 removed it.
+
+| Version | Shape | Problem |
 |---|---|---|
-| 1 | Know the goal | Task decomposition |
-| 2 | Know what is done | Persistent state and memory |
-| 3 | Decide what to do next | Task decomposition + inspect tools |
-| 4 | Execute and observe | Tool use + iterative execution and feedback |
-| 5 | Continue, revise or recover | Verification + iterative execution and feedback |
+| v1 | ~25 micro tools + macro tools, tool graph opened on demand | Too many choices; long call chains |
+| v2 | 10 coarse tools, structured results | Still wrapped the `plan_shift` solver |
+| v3 (current) | 10 generic one-item tools | — |
 
-## Tools v3: generic, one item per call (implemented)
-
-**Why:** v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template. The solver read the whole dock and decided allocation, priority, preemption, flagging and put-away for every order: the answer sheet for the benchmark, and work that grows with the horizon. v3 removes `plan_shift` and the closer entirely.
-
-**Rule:** a tool may hide fixed internal steps, but it acts on one order, bin or SKU, runs the same steps in every scenario, and returns facts, not decisions. Everything that compares orders (which ship, who gets scarce stock, what to flag, what to put away, when the shift is done) is the agent's job.
+## Tools
 
 | Domain | Tool | One task | Internal steps (not exposed) |
 |---|---|---|---|
@@ -36,7 +34,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 - The replan message lists stock and affected subgoals; it no longer names priority conflicts or the fix.
 - Removed with v3: `plan_shift`, `decide`, `allocate_preview`, the shift closer, stale-shortage withdrawal.
 
-### Result envelope (tools that change state)
+## Result envelope (tools that change state)
 
 ```json
 { "status": "ok | partial | blocked | timeout | interrupted",
@@ -50,7 +48,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 - `close_shift` adds `phases: {robot_wait, leftovers}`, each `done | timeout | pending`.
 - `update_plan` keeps its own schema (`plan_id`, subgoals, validation, `check`). Domain tools never write the plan; `update_plan` never changes the warehouse.
 
-### Reason codes
+## Reason codes
 
 | Code | Meaning | Next step |
 |---|---|---|
@@ -66,7 +64,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
 | `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue/cancel the order and flag it |
 
-### Status → next step
+## Status → next step
 
 | `status` | Meaning | Next step |
 |---|---|---|
@@ -78,7 +76,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 
 The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision` (replacing the hard-coded `STOCK_TOOLS` list), so the next robot action goes through `update_plan`. Blockers the plan already expects are skipped: `short_stock`, `manual_only`, `not_open` or `wrong_dock` on an order whose subgoal is `order_flagged`, `order_withheld` or `order_untouched`.
 
-### Idempotency
+## Idempotency
 
 | Tool | Calling again |
 |---|---|
@@ -87,36 +85,37 @@ The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision`
 | `count_stock`, `move_stock` | With the same args while a matching task is open, returns that task instead of starting another |
 | `change_order`, `close_location` | No-op `ok` when the order or bin is already in the target state |
 
-### Approval
+## Approval
 
 - Checked before anything changes, for the whole call, from the arguments: `change_order` hold/cancel on an order with picked units, and `close_location` on a bin with open tasks. Other calls run without approval.
 - Approval tiers are unchanged (`destructive` = `change_order`, `close_location`); evals keep approval off.
 - Approved: runs once. Denied or expired: `blocked` + `approval_denied`, nothing changed.
 - `fulfill_orders` never needs approval: it cancels nothing.
 
-### Tracing
+## Tracing
 
 Each internal step is a child span under the tool span (`Tracer`), with timings and errors. Engineers read the trace; the model reads only the envelope.
 
-## Harness components by category
+## Usage pattern
 
-| Category | Components |
-|---|---|
-| Task decomposition | Plan with one subgoal per order or chore and a check type; `update_plan create` with a dock starts from the allocation; gate on robot tools |
-| Persistent state and memory | Original request + plan + state snapshot re-injected after compaction; conversation history and outbox in Postgres; manager messages kept through compaction |
-| Iterative execution and feedback | Agent loop; tool results; system events and manager messages; `partial` / `blocked` results, failed checks and stalls force a plan revision |
-| Tool use | 10 generic tools in 4 domains, one item per call; tiers, approvals, injection sanitizing |
-| Verification | Per-subgoal checks against the DB; auto-close; final review before stopping |
+1. `get_shift_state(dock)` → read orders, notes, free stock.
+2. `update_plan create` → subgoals.
+3. `fulfill_orders(dock, [highest priority first …])`.
+4. On `short_stock`: `change_order requeue` a lower-priority holder, wait for stock, or `report_exception`.
+5. React to `[SYSTEM EVENT]`s: re-inspect, `fulfill_orders` again (resumes paused tasks), `count_stock` / `move_stock` for wrong records.
+6. `move_stock` surplus out of receiving.
+7. `close_shift(dock)` → resolve what it lists → final report.
 
-`order_flagged` now needs an open exception; resolved info records (priority changed, requeued) no longer count as flags.
+## Integrations
 
-**Code layout:** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` — `base.py` (Tool, `Result` envelope, `step` child spans), `shift_tools.py`, `order_tools.py`, `inventory_tools.py`. Tests in `backend/tests/test_tools.py`.
-
-## Decisions
-
-- 2026-12-01: ablation switches dropped; one final configuration
-- 2026-12-01: `close_shift` is called by the model; verification blocks finishing while subgoals are open
-- 2026-12-01: plan gate on every robot tool until a plan exists and while an event requires a revision
-- 2026-12-02: micro tier and tool graph removed from the model; one tool per task, 2–4 per domain
-- 2026-12-02: `plan_shift`, the closer and every ceiling row removed; tools are generic one-item workflows (v3); the agent owns every cross-order decision
-- 2026-12-02: structured envelope with per-item changes, reason codes, status-driven replanning, idempotent re-calls, argument-aware approval, internal steps as child spans
+| Integration | Used by | Detail |
+|---|---|---|
+| LLM (vLLM) | Agent loop, compaction | OpenAI-compatible API at `LLM_BASE_URL` (default `localhost:8001/v1`), model `qwen3.8-27b`, optional thinking budget |
+| Postgres | Every tool, harness, executor | Orders, lines, inventory with reservations, locations (quarantine), tasks and steps, exceptions, plans and subgoals, messages, outbox, spans |
+| Warehouse service | Order and inventory tools | `warehouse.py`: `plan_fulfillment` (reserve + route, cross-dock from receiving), `reallocate_missing_stock`, `dispatch_task`, returns; `shift.py`: `requeue_order`, `withdraw_order`, `release_hold`, `set_dock`, `set_priority`, `quarantine`, `_wait` |
+| Task executor | All robot work | `executor.py`: claims queued tasks, runs steps (navigate, pick, place, inspect, stow), retries picks and navigation 3×, pauses on missing stock, records faults, emits task-finished events to the outbox |
+| Robot backend | Executor | `ROBOT_BACKEND=mock` (simulated physical world with fault injection, `sim/world.py`) or Isaac Sim 5.1 (`robot/isaac.py`, `ISAAC_URL`) |
+| Perception (VLM) | Executor steps | `perception.py`: bin identification for counts, tote audit before an order closes, language grounding; same Qwen model with images |
+| Tracing | Loop, tools | Spans in `agent_spans`; optional OpenTelemetry export (`OTEL_ENDPOINT`, Jaeger) |
+| Approvals | Guard | `GET/POST /api/agent/approvals`; approval card in the chat UI; timeout `APPROVAL_TIMEOUT_S` (300 s) |
+| Sim API | Benchmark only | `/api/sim/reset`, `/api/sim/benchmark*` (see [`benchmark.md`](benchmark.md)); never exposed to the agent |

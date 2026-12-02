@@ -47,9 +47,8 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 | Area | Feature | Where |
 |---|---|---|
-| **Agent** | Tool-calling loop on Qwen3.8-27B: 10 inspect/execute macro tools, micro tools opened on demand | `backend/app/agent/loop.py`, `agent/tools/` |
-| | Harness: decomposition, memory, feedback, verification | `agent/harness/` |
-| | Priority allocation behind `fulfill_orders` and `close_shift` | `shift.py` |
+| **Agent** | Tool-calling loop on Qwen3.8-27B with 10 generic one-item tools ([design](docs/agent_design.md), [tools](docs/agent_tools.md)) | `backend/app/agent/loop.py`, `agent/tools/` |
+| | Harness: decomposition, memory, feedback, verification ([control flow](docs/control_flow.md)) | `agent/harness/` |
 | **Execution** | Persistent task state machine with retries, pauses and resume | `executor.py` |
 | | Cross-dock, reallocation, release and put-away of surplus | `warehouse.py` |
 | **Perception** | VLM bin checks, tote audit, language grounding | `perception.py` |
@@ -87,7 +86,7 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 ### Evaluation
 
-The agent is evaluated on the [Shift Benchmark](docs/BENCHMARK.md): 10 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Results pending. The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
+The agent is evaluated on the [Shift Benchmark](docs/benchmark.md): 10 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Methodology and results in [evaluation.md](docs/evaluation.md) (results pending). The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
 
 <details>
 <summary><b>Limitations</b></summary>

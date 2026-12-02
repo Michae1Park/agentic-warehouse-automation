@@ -1,6 +1,6 @@
 # Evaluation v1 (archived 2026-12-02)
 
-Frozen copy of the first evaluation round, replaced by the Shift Benchmark (`docs/BENCHMARK.md`). Kept for reference; nothing here is imported or run, and the code depends on the removed `plan_shift` solver.
+Frozen copy of the first evaluation round, replaced by the Shift Benchmark (`docs/benchmark.md`). Kept for reference; nothing here is imported or run, and the code depends on the removed `plan_shift` solver.
 
 | Folder | Contents |
 |---|---|
