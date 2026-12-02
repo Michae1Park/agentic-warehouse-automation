@@ -16,13 +16,14 @@ Design in `docs/AGENT_DESIGN.md`: inspect → execute macro tools, micro tools o
 
 Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro tools become internal steps.
 
-- [ ] 1. Remove the micro tier from the model: `open_tools`, `graph.py`, `Tool.group`/`next`, `needs_decision`; tools split by domain
-- [ ] 2. Result envelope with per-item changes and reason codes on every tool that changes state
-- [ ] 3. Bounded waits (`timeout_s`) for `count_stock`, `move_stock`, `close_shift`; `close_shift` phases
-- [ ] 4. Idempotent re-calls; argument-aware approval checked before any change
-- [ ] 5. `partial` / `blocked` drive `needs_revision`; internal steps traced as child spans
-- [ ] 6. Failure-path tests: shortage + preemption, phantom stock, timeout, cancel mid-pick, quarantine in use, approval denied, repeated calls
-- [ ] 7. Prompts and docs updated
+- [x] 1. Remove the micro tier from the model: `open_tools`, `graph.py`, `Tool.group`/`next`, `needs_decision`; tools split by domain
+- [x] 2. Result envelope with per-item changes and reason codes on every tool that changes state
+- [x] 3. Bounded waits (`timeout_s`) for `count_stock`, `move_stock`, `close_shift`; `close_shift` phases
+- [x] 4. Idempotent re-calls; argument-aware approval checked before any change
+- [x] 5. `partial` / `blocked` drive `needs_revision`; internal steps traced as child spans
+- [x] 6. Failure-path tests in `tests/test_tools.py` (26): shortage + preemption, phantom stock, timeouts, task running, quarantine in use, approval needed/denied, repeated calls, expected vs unexpected blockers
+- [x] 7. Prompts, docs and `injection_eval.py` hijack detection updated
+- [ ] Smoke-run the agent on `judgment_messages` with tools v2 (local backend on :8010 restarted on the new code)
 
 ## Next — Shift Disruption Benchmark (2026-12-01)
 

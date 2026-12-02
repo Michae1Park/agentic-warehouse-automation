@@ -12,7 +12,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | 4 | Execute and observe | Tool use + iterative execution and feedback |
 | 5 | Continue, revise or recover | Verification + iterative execution and feedback |
 
-## Tools v2: one tool, one task (planned)
+## Tools v2: one tool, one task (implemented)
 
 **Why:** v1 exposed 10 macro tools plus 20 micro tools opened on demand through a tool graph. The micro tools were steps (`plan_fulfillment → dispatch_task → wait_for_task → reallocate_pick`), not tasks, so the model had to chain them, and every job had two ways to do it. v2 follows "one tool, one task" with 2–4 coarse workflow tools per domain. Micro steps run inside the tools, never in front of the model.
 
@@ -29,7 +29,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | Inventory | `close_location(location_id, reason)` | Quarantine a bin | release tasks that visit it, return picked units | Envelope |
 | Plan | `update_plan(action, …)` | Write or revise the plan | — (harness) | Plan |
 
-Removed: `open_tools`, the tool graph (`graph.py`), `Tool.group` / `Tool.next`, `needs_decision`. `micro.py` keeps plain helpers only.
+Removed: `open_tools`, the tool graph (`graph.py`), `macro.py` / `micro.py`, `Tool.group` / `Tool.next`, `needs_decision`. Internal steps are the `shift.py` / `warehouse.py` functions the tools call.
 
 ### Result envelope (tools that change state)
 
@@ -40,7 +40,7 @@ Removed: `open_tools`, the tool graph (`graph.py`), `Tool.group` / `Tool.next`, 
   "pending": {"task_ids": [], "blockers": [{"code": "short_stock", "item": 1050, "detail": "SKU-1007 short 2"}]} }
 ```
 
-- Side effects sit under the item that caused them (`preempted` under the order that took the stock).
+- Side effects sit under the item they changed: a preempted lower-priority order is its own item (`flagged`, `short_stock`) with its `cancelled_task_ids`; a cancelled put-away task is an item `task <id>`.
 - Items are applied one at a time; every listed item is already applied, unlisted items were never touched.
 - `close_shift` adds `phases: {robot_wait, orders, put_away, leftovers}`, each `done | timeout | pending`.
 - `update_plan` keeps its own schema (`plan_id`, subgoals, validation, `check`). Domain tools never write the plan; `update_plan` never changes the warehouse.
@@ -58,6 +58,9 @@ Removed: `open_tools`, the tool graph (`graph.py`), `Tool.group` / `Tool.next`, 
 | `approval_denied` | Operator refused | Report; never retry |
 | `robot_fault` | Task failed after executor retries | Call again once, then escalate |
 | `no_bin` | No bin to put the units in | Escalate |
+| `bin_quarantined` | Source or target bin is closed | Pick another bin |
+| `needs_review` | `fulfill_orders` reached no decision for the order | Re-inspect, then revise the plan |
+| `unhandled_order` | `close_shift` found an open order with no task and no exception | Ship it or flag it |
 
 ### Status → next step
 
@@ -69,7 +72,7 @@ Removed: `open_tools`, the tool graph (`graph.py`), `Tool.group` / `Tool.next`, 
 | `timeout` | Started, still running | Wait for the `[SYSTEM EVENT]` on `pending.task_ids`, or call again |
 | `interrupted` | A manager message arrived | Handle it, then call again |
 
-The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision` (replacing the hard-coded `STOCK_TOOLS` list), so the next robot action goes through `update_plan`.
+The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision` (replacing the hard-coded `STOCK_TOOLS` list), so the next robot action goes through `update_plan`. Blockers the plan already expects are skipped: `short_stock`, `manual_only`, `not_open` or `wrong_dock` on an order whose subgoal is `order_flagged`, `order_withheld` or `order_untouched`.
 
 ### Idempotency
 
@@ -83,6 +86,7 @@ The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision`
 ### Approval
 
 - Checked before anything changes, for the whole call, from the arguments: `change_order` hold/cancel on an order with picked units, and `close_location` on a bin with open tasks. Other calls run without approval.
+- Approval tiers are unchanged (`destructive` = `change_order`, `close_location`); evals keep approval off.
 - Approved: runs once. Denied or expired: `blocked` + `approval_denied`, nothing changed.
 - `fulfill_orders` never needs approval mid-workflow: it only preempts unstarted lower-priority tasks (nothing picked yet).
 
@@ -100,7 +104,7 @@ Each internal step is a child span under the tool span (`Tracer`), with timings 
 | Tool use | 10 coarse tools in 4 domains; tiers, approvals, injection sanitizing |
 | Verification | Per-subgoal checks against the DB; auto-close; final review before stopping |
 
-**Code layout:** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` — `base.py` (Tool, envelope helpers), `shift_tools.py`, `order_tools.py`, `inventory_tools.py`, `micro.py` (internal helpers).
+**Code layout:** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` — `base.py` (Tool, `Result` envelope, `step` child spans), `shift_tools.py`, `order_tools.py`, `inventory_tools.py`. Tests in `backend/tests/test_tools.py`.
 
 ## Decisions
 
