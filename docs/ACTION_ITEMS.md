@@ -57,7 +57,8 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - Run 2 second-wave: a paused task stops the robot queue; `move_stock` returned a bare `timeout`, the agent retried until the step limit and the runner waited 45 min → robot tools now report `queue_blocked` with the paused task; runner treats a blocked queue + finished agent runs as idle
   - Run 2 hold-lifted/full-disruption B9: a failed task's picked units stayed in the tote and no tool could return them → the executor now returns them and reopens the order
   - Clean run 2 rush-order: two agent runs ran concurrently in one conversation (event runs 2–3 during run 1, never closed); root cause unknown, not seen in earlier runs → cancelled runs now close, runner falls back to the final answer, results record `interleaved_runs`, backend logs a stack trace on overlap
-- [ ] Root-cause the concurrent agent runs from the overlap log
+- [ ] Root-cause the concurrent agent runs (agent-loop stress test `test_loop_stress.py`)
+- [ ] 2026-12-02 user: finish hardening, freeze v1, then run the seed-0 eval without asking
 - [x] Regression tests for every software/benchmark bug found in the seed-0 audit (2026-12-02): 15 tests, each fails on the old code
 - [ ] Harden the sim environment before the full LLM eval (2026-12-02, user decision): (1) LLM-free random-agent stress test with invariants after every step, (2) scripted reference policy as a case smoke test, (3) replay recorded LLM traces, (4) freeze env + checks as v1; later changes only for a broken invariant or reproduced bug
   - Stress test `backend/tests/test_stress.py` (`STRESS=1`): random valid tool calls on every case with the robot running; after each step checks reservations, conservation, tote units, open tasks vs order status; at the end queue liveness. Found: failed task leaked the reservations of its unvisited picks (old bug), `report_exception` crashed on an unknown order. 5 seeds × 150 steps: 50/50 pass
