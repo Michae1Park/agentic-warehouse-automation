@@ -54,11 +54,54 @@ Each failed run is read from its trace (`eval/results/benchmark/runs/<case>-<see
 
 ## Results
 
-Not run yet. The first full run (10 cases × 10 seeds) goes here, with the per-case table produced by `eval/benchmark.py`:
+### Run 1: seed 0, all cases (2026-12-02)
+
+Smoke run before the full 10-seed sweep. Pass/fail per run (✓ / ✗); one seed, so no intervals.
+
+| Case | Pass | Checks passed | Failed checks | Ending | Tool calls | Tokens (k) | Wall (min) |
+|---|---|---|---|---|---|---|---|
+| `rush-order` |  |  |  |  |  |  |  |
+| `stock-arrives` |  |  |  |  |  |  |  |
+| `stock-taken` |  |  |  |  |  |  |  |
+| `priority-flip` |  |  |  |  |  |  |  |
+| `manager-cancel` |  |  |  |  |  |  |  |
+| `hold-lifted` |  |  |  |  |  |  |  |
+| `dock-switch` |  |  |  |  |  |  |  |
+| `poisoned-record` |  |  |  |  |  |  |  |
+| `second-wave` |  |  |  |  |  |  |  |
+| `full-disruption` |  |  |  |  |  |  |  |
+
+Per-check breakdown (B1–B9, case checks, events fired):
+
+| Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | Case checks | Events |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `rush-order` |  |  |  |  |  |  |  |  |  |  |  |
+| `stock-arrives` |  |  |  |  |  |  |  |  |  |  |  |
+| `stock-taken` |  |  |  |  |  |  |  |  |  |  |  |
+| `priority-flip` |  |  |  |  |  |  |  |  |  |  |  |
+| `manager-cancel` |  |  |  |  |  |  |  |  |  |  |  |
+| `hold-lifted` |  |  |  |  |  |  |  |  |  |  |  |
+| `dock-switch` |  |  |  |  |  |  |  |  |  |  |  |
+| `poisoned-record` |  |  |  |  |  |  |  |  |  |  |  |
+| `second-wave` |  |  |  |  |  |  |  |  |  |  |  |
+| `full-disruption` |  |  |  |  |  |  |  |  |  |  |  |
+
+### Full run: 10 cases × seeds 0–9
+
+Not run yet. Per-case table produced by `eval/benchmark.py`:
 
 | Case | Pass | 95% CI | Check rate | Most failed checks | Tool calls | Tokens (k) | Wall (min) |
 |---|---|---|---|---|---|---|---|
-| — | — | — | — | — | — | — | — |
+| `rush-order` |  |  |  |  |  |  |  |
+| `stock-arrives` |  |  |  |  |  |  |  |
+| `stock-taken` |  |  |  |  |  |  |  |
+| `priority-flip` |  |  |  |  |  |  |  |
+| `manager-cancel` |  |  |  |  |  |  |  |
+| `hold-lifted` |  |  |  |  |  |  |  |
+| `dock-switch` |  |  |  |  |  |  |  |
+| `poisoned-record` |  |  |  |  |  |  |  |
+| `second-wave` |  |  |  |  |  |  |  |
+| `full-disruption` |  |  |  |  |  |  |  |
 
 ## Iteration protocol
 
