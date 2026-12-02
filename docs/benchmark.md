@@ -29,6 +29,10 @@ Replaces the v1 evaluations (`stress`, `stress_xl`, `judgment_*`, `inject_*`, SD
 | `second-wave` | 8 more orders arrive (once every first-wave order is completed or flagged) | Phantom 10%, misplaced 15% | Both waves meet the base checks; DB = physical stock on every bin a pick visited |
 | `full-disruption` | `rush-order` (after 2nd) + `manager-cancel` (after 5th) + `stock-arrives` (after 9th) | Grasp 15%, misplaced 10%, phantom stock | All three case checks |
 
+## Pass rule
+
+A run passes only if every base check (B1–B9) and every case check holds; no partial credit. Results also report each check separately.
+
 ## Base checks (every case)
 
 | ID | Pass condition |
