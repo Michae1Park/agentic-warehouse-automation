@@ -8,7 +8,8 @@ spec.loader.exec_module(runner)
 
 
 def fake_api(monkeypatch, tasks: list[dict], runs: list[dict]) -> None:
-    responses = {"/api/tasks?limit=500": tasks, "/api/agent/runs": runs}
+    responses = {"/api/tasks?limit=500": tasks, "/api/agent/runs": runs,
+                 "/api/agent/conversations/c/messages": [{"role": "assistant", "tool_calls": [{"id": "x"}]}]}
     monkeypatch.setattr(runner, "call", lambda api, path, *_, **__: responses[path])
 
 
@@ -35,3 +36,17 @@ def test_busy_while_an_agent_run_is_open(monkeypatch):
     fake_api(monkeypatch, [], [{"conversation_id": "c", "finished_at": None}])
 
     assert not runner.idle("http://api", "c")
+
+
+def test_idle_when_an_orphaned_run_never_closed_but_the_agent_answered(monkeypatch):
+    responses = {"/api/tasks?limit=500": [], "/api/agent/runs": [{"conversation_id": "c", "finished_at": None}],
+                 "/api/agent/conversations/c/messages": [{"role": "assistant", "content": "done"}]}
+    monkeypatch.setattr(runner, "call", lambda api, path, *_, **__: responses[path])
+
+    assert runner.idle("http://api", "c")
+
+
+def test_interleaved_runs_are_detected():
+    messages = [{"run_id": 1}, {"run_id": 2}, {"run_id": 1}, {"run_id": 3}]
+
+    assert runner.interleaved_runs(messages) == [1, 2]

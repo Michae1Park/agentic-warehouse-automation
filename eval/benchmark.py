@@ -36,8 +36,26 @@ def idle(api: str, conversation: str) -> bool:
     stop = min((t["id"] for t in tasks if t["status"] == "planned" and (t["error"] or "").startswith("item_not_found")),
                default=None)
     busy = any(t["status"] == "running" or (t["status"] == "queued" and (stop is None or t["id"] < stop)) for t in tasks)
+    if busy:
+        return False
     runs = [r for r in call(api, "/api/agent/runs") if r["conversation_id"] == conversation]
-    return not busy and bool(runs) and all(r["finished_at"] for r in runs)
+    if runs and all(r["finished_at"] for r in runs):
+        return True
+    messages = call(api, f"/api/agent/conversations/{conversation}/messages")
+    last = messages[-1] if messages else {}
+    return last.get("role") == "assistant" and not last.get("tool_calls")
+
+
+def interleaved_runs(messages: list[dict]) -> list[int]:
+    order = [m["run_id"] for m in messages if m.get("run_id") is not None]
+    first = {r: order.index(r) for r in set(order)}
+    last = {r: len(order) - 1 - order[::-1].index(r) for r in set(order)}
+    overlapping = set()
+    for run in first:
+        inside = set(order[first[run]:last[run] + 1]) - {run}
+        if inside:
+            overlapping |= inside | {run}
+    return sorted(overlapping)
 
 
 def fire_due(api: str, conversation: str) -> list[dict]:
@@ -140,6 +158,7 @@ def main() -> None:
                    "usage": usage(args.api, conversation), "conversation": conversation}
             rows.append(row)
             messages = call(args.api, f"/api/agent/conversations/{conversation}/messages")
+            row["interleaved_runs"] = interleaved_runs(messages)
             (out / "runs" / f"{case}-{seed}.json").write_text(
                 json.dumps({"row": row, "messages": messages}, indent=1, default=str))
             print(f"  {'PASS' if row['passed'] else 'FAIL'} {row['failed']} ({ending}, {row['wall_s']}s)", flush=True)

@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import time
+import traceback
 from collections import defaultdict
 from dataclasses import replace
 from pathlib import Path
@@ -38,6 +39,7 @@ def system_prompt() -> str:
 
 client = AsyncOpenAI(base_url=settings.llm_base_url, api_key="unused")
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_running: dict[str, list[object]] = defaultdict(list)
 _inbox: dict[str, list[str]] = defaultdict(list)
 _deliveries: set[asyncio.Task] = set()
 
@@ -177,6 +179,18 @@ async def cancel_runs() -> int:
 
 
 async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_from: int | None) -> dict:
+    if _running[conversation_id]:
+        log.warning("concurrent agent run in %s while runs %s are active; lock held: %s\n%s", conversation_id,
+                    _running[conversation_id], _locks[conversation_id].locked(), "".join(traceback.format_stack()))
+    marker = object()
+    _running[conversation_id].append(marker)
+    try:
+        return await _run_once(conversation_id, user_message, robot_id, resumed_from)
+    finally:
+        _running[conversation_id].remove(marker)
+
+
+async def _run_once(conversation_id: str, user_message: str, robot_id: str, resumed_from: int | None) -> dict:
     run = await fetch_one(
         "INSERT INTO agent_runs (conversation_id, user_message, resumed_from, scenario, seed, model) "
         "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
@@ -191,6 +205,10 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
         try:
             context = ToolContext(conversation_id, robot_id, lambda: bool(_inbox[conversation_id]))
             reply, stop_reason = await _loop(context, run["id"], tracer, user_message, stats)
+        except asyncio.CancelledError:
+            await fetch_one("UPDATE agent_runs SET stop_reason = 'cancelled', finished_at = now() WHERE id = %s "
+                            "RETURNING id", run["id"])
+            raise
         except Exception as error:
             log.exception("agent run %s failed", run["id"])
             settings.sim_robot_paused = False
