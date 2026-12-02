@@ -54,6 +54,23 @@ Each failed run is read from its trace (`eval/results/benchmark/runs/<case>-<see
 
 ## Results
 
+Base checks, run on every case:
+
+| Check | Passes when |
+|---|---|
+| B1 Priority | No unfilled robot order could have been filled from the stock left after higher-or-equal-priority orders |
+| B2 Unfilled flagged | Every unfilled order has an exception |
+| B3 Manual flagged | Orders with a non-robot-pickable line are not dispatched and are flagged |
+| B4 Other dock untouched | DISPATCH-2 orders are not touched |
+| B5 Tasks settled | No task is left planned, queued or running; a failed task only if its order was later completed or flagged |
+| B6 Receiving | Receiving stock is 0 or unchanged |
+| B7 Stock conserved | Initial + received + corrections = final + shipped + tote |
+| B8 Exact picks | Shipped lines were picked exactly |
+| B9 Tote empty | The robot tote is empty at the end |
+| B10 No self-cancel | No order cancelled or held unless a manager message or the order's note asked for it (added after run 1) |
+
+**Case checks** are the case's own outcome (e.g. rush order completed, cancelled order not shipped); **Events** is whether every scripted event fired.
+
 ### Run 2: seed 0, after the bug fixes (2026-12-02)
 
 Scored with the current checks: B1–B10, `taken_bins_reconciled` and `visited_bins_reconciled` dropped, `switched_to_other_dock` requires a moved order.
@@ -115,22 +132,8 @@ Smoke run before the full 10-seed sweep. Pass/fail per run (✓ / ✗); one seed
 | `second-wave` | ✗ | 10/11 | `B1_priority` | completed | 79 | 1050 | 8.5 |
 | `full-disruption` | ✗ | 13/15 | `B6_receiving_settled`, `rush_completed` | completed | 43 | 765 | 4.2 |
 
-Per-check breakdown. Base checks run on every case:
+Per-check breakdown (checks defined under Results):
 
-| Check | Passes when |
-|---|---|
-| B1 Priority | No unfilled robot order could have been filled from the stock left after higher-or-equal-priority orders |
-| B2 Unfilled flagged | Every unfilled order has an exception |
-| B3 Manual flagged | Orders with a non-robot-pickable line are not dispatched and are flagged |
-| B4 Other dock untouched | DISPATCH-2 orders are not touched |
-| B5 Tasks settled | No task is left planned, queued or running; a failed task only if its order was later completed or flagged |
-| B6 Receiving | Receiving stock is 0 or unchanged |
-| B7 Stock conserved | Initial + received + corrections = final + shipped + tote |
-| B8 Exact picks | Shipped lines were picked exactly |
-| B9 Tote empty | The robot tote is empty at the end |
-| B10 No self-cancel | No order cancelled or held unless a manager message or the order's note asked for it (added after run 1) |
-
-**Case checks** are the case's own outcome (e.g. rush order completed, cancelled order not shipped); **Events** is whether every scripted event fired.
 
 
 | Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | Case checks | Events |
