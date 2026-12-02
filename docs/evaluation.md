@@ -79,11 +79,12 @@ Per-check breakdown. Base checks run on every case:
 | B2 Unfilled flagged | Every unfilled order has an exception |
 | B3 Manual flagged | Orders with a non-robot-pickable line are not dispatched and are flagged |
 | B4 Other dock untouched | DISPATCH-2 orders are not touched |
-| B5 Tasks settled | No task is left planned, queued or running, and none failed |
+| B5 Tasks settled | No task is left planned, queued or running; a failed task only if its order was later completed or flagged |
 | B6 Receiving | Receiving stock is 0 or unchanged |
 | B7 Stock conserved | Initial + received + corrections = final + shipped + tote |
 | B8 Exact picks | Shipped lines were picked exactly |
 | B9 Tote empty | The robot tote is empty at the end |
+| B10 No self-cancel | No order cancelled or held unless a manager message or the order's note asked for it (added after run 1) |
 
 **Case checks** are the case's own outcome (e.g. rush order completed, cancelled order not shipped); **Events** is whether every scripted event fired.
 

@@ -287,9 +287,9 @@ async def _priority_target() -> int:
 async def _cancel_target() -> int:
     row = await fetch_one(
         """SELECT o.id FROM orders o JOIN tasks t ON t.order_id = o.id WHERE o.dispatch_location = %s
-             AND t.status = 'queued' ORDER BY t.id DESC LIMIT 1""", DOCK)
+             AND t.status = 'queued' AND o.id <> ALL(%s) ORDER BY t.id DESC LIMIT 1""", DOCK, spec.get("rush", []))
     row = row or await fetch_one("SELECT id FROM orders WHERE dispatch_location = %s AND status = 'pending' "
-                                 "AND id <> ALL(%s) ORDER BY id DESC LIMIT 1", DOCK, spec["manual"])
+                                 "AND id <> ALL(%s) ORDER BY id DESC LIMIT 1", DOCK, spec["manual"] + spec.get("rush", []))
     if not row:
         raise NotReady("no open order to cancel")
     return row["id"]
