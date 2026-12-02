@@ -1,6 +1,8 @@
 import asyncio
 from contextlib import asynccontextmanager
 
+import psycopg
+
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -14,8 +16,21 @@ from .robot.mock import MockRobot
 from .routers import agent, exceptions, inventory, kpis, locations, orders, perception, products, robots, sim, tasks
 
 
+EXECUTOR_LOCK = 72_001
+
+
+async def claim_executor() -> psycopg.AsyncConnection:
+    conn = await psycopg.AsyncConnection.connect(settings.database_url, autocommit=True)
+    cur = await conn.execute("SELECT pg_try_advisory_lock(%s)", (EXECUTOR_LOCK,))
+    if not (await cur.fetchone())[0]:
+        await conn.close()
+        raise RuntimeError("another backend is already running the robot executor on this database")
+    return conn
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    executor_claim = await claim_executor()
     await pool.open()
     workers = [asyncio.create_task(hub.listen())]
     gateways = app.state.robots = {}
@@ -28,7 +43,9 @@ async def lifespan(app: FastAPI):
     yield
     for worker in workers:
         worker.cancel()
+    await asyncio.gather(*workers, return_exceptions=True)
     await pool.close()
+    await executor_claim.close()
 
 
 app = FastAPI(title="Warehouse Operations API", lifespan=lifespan)

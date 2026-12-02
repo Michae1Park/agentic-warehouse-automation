@@ -92,7 +92,7 @@ Firing sequence: pause the robot → wait until no task is running → apply →
 |---|---|
 | Postgres | `docker compose up -d postgres` |
 | LLM | vLLM serving Qwen3.8-27B FP8 on `localhost:8001` (`docker compose up -d llm`, or an existing server) |
-| Backend | Local, not the Docker backend: `cd backend && env -u PYTHONPATH .venv/bin/uvicorn app.main:app --port 8010` with `ROBOT_BACKEND=mock SEED_SQL_PATH=$PWD/../db/02_seed.sql` (reset fails with 500 otherwise); pin with `taskset -c 16-31` |
+| Backend | Local, not the Docker backend: `scripts/eval_backend.sh start` (mock robot, seed path, CPUs 16–31; stops any old instance and waits for it to exit). Only one backend may run the executor per database: a second one refuses to start |
 | Isaac Sim | Not used |
 
 ## Execution
