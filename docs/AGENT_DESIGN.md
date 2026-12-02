@@ -12,7 +12,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | 4 | Execute and observe | Tool use + iterative execution and feedback |
 | 5 | Continue, revise or recover | Verification + iterative execution and feedback |
 
-## Tools v3: generic, one item per call (planned)
+## Tools v3: generic, one item per call (implemented)
 
 **Why:** v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template. The solver read the whole dock and decided allocation, priority, preemption, flagging and put-away for every order: the answer sheet for the benchmark, and work that grows with the horizon. v3 removes `plan_shift` and the closer entirely.
 
@@ -21,7 +21,7 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | Domain | Tool | One task | Internal steps (not exposed) |
 |---|---|---|---|
 | Shift | `get_shift_state(dock)` | Read one dock as raw facts: orders (priority, status, lines, picked, notes, flags, task), free stock per SKU, receiving stock, docks | SQL reads |
-| Shift | `close_shift(dock, timeout_s?)` | Wait for robot work, then report what is still open | wait; list orders neither shipped nor flagged, paused tasks, receiving stock |
+| Shift | `close_shift(dock, timeout_s?)` | Wait for robot work, then report what is still open; changes nothing | wait; list paused tasks (`task_paused`), orders neither shipped nor flagged (`unhandled_order`), receiving stock |
 | Orders | `fulfill_orders(dock, order_ids)` | Ship each named order, in the order given, independently | per order: resume a paused task from other bins, clear a blocked pick, or reserve → dispatch; `short_stock` if it cannot be filled. No allocation across orders, no preemption, no flagging |
 | Orders | `change_order(order_id, action, reason, …)` | Change one order: hold, release, cancel, requeue, set_priority, set_dock | release its tasks, return picked units |
 | Orders | `report_exception(type, message, order_id?)` | Flag an order or escalate to a human | — |
@@ -63,7 +63,8 @@ The agent repeats five steps. Each harness category owns one or more of them.
 | `robot_fault` | Task failed after executor retries | Call again once, then escalate |
 | `no_bin` | No bin to put the units in | Escalate |
 | `bin_quarantined` | Source or target bin is closed | Pick another bin |
-| `unhandled_order` | `close_shift` found an open order with no task and no exception | Ship it or flag it |
+| `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
+| `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue/cancel the order and flag it |
 
 ### Status → next step
 
@@ -106,6 +107,8 @@ Each internal step is a child span under the tool span (`Tracer`), with timings 
 | Iterative execution and feedback | Agent loop; tool results; system events and manager messages; `partial` / `blocked` results, failed checks and stalls force a plan revision |
 | Tool use | 10 generic tools in 4 domains, one item per call; tiers, approvals, injection sanitizing |
 | Verification | Per-subgoal checks against the DB; auto-close; final review before stopping |
+
+`order_flagged` now needs an open exception; resolved info records (priority changed, requeued) no longer count as flags.
 
 **Code layout:** `agent/harness/` — `decomposition.py` (plan, `update_plan`, gate, plan message), `memory.py` (events, re-anchoring, compaction, history), `feedback.py` (replan triggers), `verification.py` (subgoal checks, auto-close, final review). Tools in `agent/tools/` — `base.py` (Tool, `Result` envelope, `step` child spans), `shift_tools.py`, `order_tools.py`, `inventory_tools.py`. Tests in `backend/tests/test_tools.py`.
 

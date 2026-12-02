@@ -85,21 +85,9 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 </details>
 
-### Evaluation (`stress_xl`, Qwen3.8-27B FP8)
+### Evaluation
 
-Tested on a 20-order warehouse shift with hidden empty bins, non-pickable items, other-dock orders, and forced context compaction—scored against true physical and DB state rather than agent self-reports.
-
-| Configuration | Shift Pass | Priority Correct | Tool Calls | Shift Time |
-|---|---:|---:|---:|---:|
-| General agent (no harness) | 10% (1/10) | 30% (3/10) | 101 | ~5 min |
-| General agent (full harness) | 10% (1/10) | 20% (2/10) | 171 | ~14 min |
-| Full harness + `plan_shift` solver | 60% (3/5) | 100% (5/5) | 38 | ~4 min |
-| **Full harness + `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **17** | **~2.5 min** |
-
-* **Operational impact (full harness + `plan_shift` + shift closer):** **96%** weighted fill across fillable orders (**97%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **34k tokens / 11 s** of LLM time per shipped order.
-* **Takeaway:** Harnessing and reasoning tokens alone didn't fix scarce-stock allocation; moving deterministic allocation, preemption, put-away, and shift close-out into code did.
-
-See [Long-Horizon Evaluation](docs/LONG_HORIZON_EVALUATION.md) for the full ablation, thinking-budget test, and business metrics.
+The agent is evaluated on the [Shift Benchmark](docs/BENCHMARK.md): 10 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Results pending. The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
 
 <details>
 <summary><b>Limitations</b></summary>

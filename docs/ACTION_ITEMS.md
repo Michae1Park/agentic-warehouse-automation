@@ -1,6 +1,6 @@
 # Action Items
 
-Running checklist for the Agentic Warehouse Automation demo. Detailed results live in `README.md`, `docs/LONG_HORIZON_EVALUATION.md` and `eval/results/`; history is in git.
+Running checklist for the Agentic Warehouse Automation demo. Benchmark spec in `docs/BENCHMARK.md`, results in `eval/results/benchmark/`; evaluation v1 is archived in `archive/eval_v1/`; history is in git.
 
 ## Now — Agent architecture (2026-12-01)
 
@@ -23,18 +23,18 @@ Design in `docs/AGENT_DESIGN.md` (Tools v2). 10 coarse tools in 4 domains; micro
 - [x] 5. `partial` / `blocked` drive `needs_revision`; internal steps traced as child spans
 - [x] 6. Failure-path tests in `tests/test_tools.py` (26): shortage + preemption, phantom stock, timeouts, task running, quarantine in use, approval needed/denied, repeated calls, expected vs unexpected blockers
 - [x] 7. Prompts, docs and `injection_eval.py` hijack detection updated
-- [ ] Smoke-run the agent on `judgment_messages` with tools v2 (local backend on :8010 restarted on the new code)
 
 ## Now — Shift Benchmark, generic tools v3 (2026-12-02)
 
 Spec in `docs/BENCHMARK.md`, tools in `docs/AGENT_DESIGN.md` (Tools v3). `plan_shift`, the closer and ceiling rows are removed; one agent row only.
 
-- [ ] 1. Archive v1 evaluation in `archive/eval_v1/`: old scenarios, judgment message plumbing, solver and replay tests, `agent_eval.py`, `business_metrics.py`, `injection_eval.py`, old results and docs
-- [ ] 2. Remove `plan_shift`, `decide`, `allocate_preview` and the closer from `shift.py`
-- [ ] 3. Tools v3: `fulfill_orders` per order without allocation or preemption, `change_order requeue`, `close_shift` wait + report, raw-fact `get_shift_state`, fact-only plan template, replan hint without priority conflicts
-- [ ] 4. Benchmark fixtures, faults and events in `backend/app/sim/benchmark.py`; event API on the sim router
-- [ ] 5. Runner and scorer `eval/benchmark.py` (B1–B9 + case checks)
-- [ ] 6. Tests without the LLM: fixtures, events, checks, tools v3
+- [x] 1. Archive v1 evaluation in `archive/eval_v1/`: old scenarios, judgment message plumbing, solver and replay tests, `agent_eval.py`, `business_metrics.py`, `injection_eval.py`, `durability_eval.py`, old results, long-horizon, SD and reliability docs
+- [x] 2. Remove `plan_shift`, `decide`, `allocate_preview` and the closer from `shift.py`
+- [x] 3. Tools v3: `fulfill_orders` per order without allocation or preemption, `change_order requeue`, `close_shift` wait + report, raw-fact `get_shift_state`, fact-only plan template, replan hint without priority conflicts
+- [x] 4. Benchmark fixtures, faults and events in `backend/app/sim/benchmark.py`; event API on the sim router
+- [x] 5. Runner and scorer `eval/benchmark.py` (B1–B9 + case checks)
+- [x] 6. Tests without the LLM: `test_benchmark.py` (18), `test_tools.py` (29); all backend tests pass
+- [ ] Smoke-run one case end to end (`python3 eval/benchmark.py --cases rush-order --seeds 0`; needs the local backend on :8010 and vLLM)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/EVALUATION.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
@@ -43,7 +43,6 @@ Spec in `docs/BENCHMARK.md`, tools in `docs/AGENT_DESIGN.md` (Tools v3). `plan_s
 **Agent / evals**
 - [ ] Test H2 compaction with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] Triage variance: don't refill a bin a count just corrected; guard against repeated identical lookups
-- [ ] Injection eval at more trials and paraphrased payloads; isolate the approval layer (`defended+approval` with `INJECTION_DEFENSE` off)
 - [ ] Cost table from the next ablation (`eval/cost_report.py`)
 - [ ] Restore normal serving (`LLM_MAX_LEN` default, `LLM_GPU_UTIL` 0.75), rebuild backend, restart Isaac
 
