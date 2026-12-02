@@ -14,35 +14,6 @@ SETTLED_CHECKS = {"order_flagged", "order_withheld", "order_untouched"}
 SKU_PATTERN = re.compile(r"SKU-\d+")
 
 
-async def _priority_conflicts(order_ids: list[int], skus: set[str]) -> list[str]:
-    needs = await fetch_all(
-        """SELECT o.id, o.priority, l.sku, l.quantity FROM orders o JOIN order_lines l ON l.order_id = o.id
-           WHERE o.status = 'pending' AND NOT EXISTS (
-               SELECT 1 FROM tasks t WHERE t.order_id = o.id AND t.status IN ('planned', 'queued', 'running'))
-             AND NOT EXISTS (SELECT 1 FROM order_lines m JOIN products p ON p.sku = m.sku
-                             WHERE m.order_id = o.id AND NOT p.robot_pickable)
-             AND (o.id = ANY(%s) OR l.sku = ANY(%s))""",
-        order_ids, list(skus),
-    )
-    holders = await fetch_all(
-        """SELECT DISTINCT o.id, o.priority, l.sku, t.id AS task_id, t.status FROM orders o
-           JOIN order_lines l ON l.order_id = o.id JOIN tasks t ON t.order_id = o.id
-           WHERE t.status IN ('planned', 'queued') AND l.sku = ANY(%s)""",
-        list(skus | {n["sku"] for n in needs}),
-    )
-    available = {r["sku"]: r["available"] for r in await fetch_all("SELECT sku, available FROM inventory_levels")}
-    conflicts = []
-    for need in needs:
-        if available.get(need["sku"], 0) >= need["quantity"]:
-            continue
-        for holder in holders:
-            if holder["sku"] == need["sku"] and holder["priority"] > need["priority"]:
-                conflicts.append(
-                    f"#{holder['id']} (P{holder['priority']}, task {holder['task_id']} {holder['status']}) holds "
-                    f"{need['sku']} that #{need['id']} (P{need['priority']}) needs; cancel_task releases it")
-    return sorted(set(conflicts))
-
-
 async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: list[int] | None = None) -> str:
     order_ids = [o for o in order_ids or [] if o]
     skus = set(SKU_PATTERN.findall(f"{reason} {text}"))
@@ -58,15 +29,13 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
             if s["status"] in decomposition.UNFINISHED and (s["order_id"] in sku_orders or s["order_id"] in order_ids
                                               or s["sku"] in skus):
                 affected.append(f"{s['key']} ({s['status']}, {s['check_type']} {s['order_id'] or s['sku'] or ''})")
-    conflicts = await _priority_conflicts(order_ids, skus)
     lines = [f"[HARNESS REPLAN] Trigger: {reason}"]
     if stock:
         lines.append("Available now: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
     lines.append("Affected subgoals: " + (", ".join(affected) or "none in the plan"))
-    lines.append("Priority conflicts: " + ("; ".join(conflicts) or "none"))
     if plan:
         lines.append("Revise the remaining plan with update_plan before the next robot "
-                     "action. An order that can no longer be filled should switch to check order_flagged.")
+                     "action. An order that will not ship needs check order_flagged and an exception.")
         await fetch_one("UPDATE agent_plans SET needs_revision = %s WHERE id = %s RETURNING id", reason[:300], plan["id"])
     await memory.log_event(conversation_id, "replan", reason)
     return "\n".join(lines)

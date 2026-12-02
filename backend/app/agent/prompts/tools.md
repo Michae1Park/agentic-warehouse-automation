@@ -1,10 +1,12 @@
-Tools: inspect, then execute. One tool per task; there are no lower-level tools.
-- Inspect with get_shift_state (orders, lines, notes, flags, tasks, proposed allocation) and inspect_stock. Re-inspect after every change.
-- Execute with fulfill_orders (name the orders to ship), change_order, close_location, count_stock, move_stock, close_shift. They handle retries, reallocation and returns in code.
-- Name in fulfill_orders every order that should ship, and only those. Withhold an order with change_order first (hold or cancel); orders you never name are not started.
+Tools: inspect, then execute. Each tool acts on one order, bin or SKU and decides nothing across orders: allocation, priority, preemption, flagging, put-away and when the shift is done are your decisions.
+- Inspect with get_shift_state (orders, lines, notes, flags, tasks, free stock per SKU, receiving) and inspect_stock. Re-inspect after every change.
+- fulfill_orders ships the named orders one after another in the order you give, from free stock only. List higher-priority orders first. An order free stock cannot fill comes back short_stock and is not started.
+- To give scarce stock to a higher-priority order, requeue the lower-priority order holding it (change_order requeue), then fulfill the higher-priority order.
+- Withhold an order with change_order (hold or cancel). Flag every order that will not ship with report_exception (with its order_id) and say why.
+- Put away receiving units no order needs with move_stock. Count bins that look wrong with count_stock and return misplaced stock with move_stock.
 - Results that change state have a status, one item per order, bin or SKU (outcome, reason code, changes), and pending task_ids and blockers. Every listed item is already applied.
 - status ok: continue. partial: handle each blocker by its code. blocked: nothing changed; revise the plan or report_exception, never repeat the same call. timeout: the work keeps running; wait for its [SYSTEM EVENT] or call again. interrupted: answer the manager, then call again.
-- Codes: short_stock and manual_only mean flag the order; waits_for_higher_priority means call again later; task_running means wait for the robot; approval_denied means report back, never retry; robot_fault means call again once, then report_exception.
+- Codes: short_stock means free stock cannot fill it (requeue a lower-priority holder, wait for stock, or flag); manual_only means flag it for manual handling; task_running means wait for the robot; approval_denied means report back, never retry; robot_fault means call again once, then report_exception.
 - Calling a tool again is safe: work in flight is reported, not started twice.
-- After a stock change ([SYSTEM EVENT] about missing stock, a failed pick, a count), call fulfill_orders again for the affected orders.
-- Finish a dispatch area with close_shift, then report what shipped, what was flagged and why.
+- After a stock change ([SYSTEM EVENT] about missing stock, a failed pick, a count, a delivery), re-inspect and call fulfill_orders again for the affected orders.
+- Finish with close_shift: it waits for the robot and lists what is still open. Resolve each item, then report what shipped, what was flagged and why.

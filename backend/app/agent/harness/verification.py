@@ -35,7 +35,8 @@ async def verify(subgoal: dict) -> tuple[str, str]:
             return "fail", f"order is {order['status']} and has no active task"
         if check == "order_flagged":
             flag = await fetch_one(
-                "SELECT id FROM exceptions WHERE order_id = %s AND type <> %s LIMIT 1", subgoal["order_id"], UNRESOLVED)
+                "SELECT id FROM exceptions WHERE order_id = %s AND type <> %s AND status = 'open' LIMIT 1",
+                subgoal["order_id"], UNRESOLVED)
             if active:
                 return "fail", f"order still has active task {active[0]['id']}"
             return ("ok", "exception recorded") if flag else ("fail", "no exception recorded for this order")

@@ -14,7 +14,7 @@ STATUSES = ("open", "in_progress", "done", "failed", "dropped")
 UNFINISHED = ("open", "in_progress", "failed")
 
 
-ROBOT_TOOLS = {"fulfill_orders", "change_order", "close_location", "count_stock", "move_stock", "close_shift"}
+ROBOT_TOOLS = {"fulfill_orders", "change_order", "close_location", "count_stock", "move_stock"}
 
 
 async def active_plan(conversation_id: str) -> dict | None:
@@ -139,15 +139,16 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
 
 
 async def dock_subgoals(dock: str) -> list[dict]:
-    preview = await shift.allocate_preview(dock)
-    flag = {"short": "order_flagged", "manual": "order_flagged"}
-    subgoals = [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} (P{e['priority']}) {e['action']}",
-                 "check": flag.get(e["action"], "order_dispatched"), "order_id": e["order_id"]}
-                for e in preview["orders"]]
+    open_orders = await fetch_all("SELECT id, priority FROM orders WHERE dispatch_location = %s "
+                                  "AND status IN ('pending', 'in_progress') ORDER BY priority, id", dock)
+    subgoals = [{"id": f"o{o['id']}", "title": f"order {o['id']} (P{o['priority']})", "check": "order_dispatched",
+                 "order_id": o["id"]} for o in open_orders]
     subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} {e['status']}",
                   "check": "order_withheld", "order_id": e["order_id"]} for e in await shift.withheld(dock)]
-    subgoals += [{"id": f"put-{sku}", "title": f"put away {n} {sku}", "check": "stock_put_away", "sku": sku}
-                 for sku, n in preview["receiving_surplus"].items()]
+    receiving = await fetch_all("SELECT sku, quantity FROM inventory WHERE location_id = 'STAGING-1' AND quantity > 0 "
+                                "ORDER BY sku")
+    subgoals += [{"id": f"put-{r['sku']}", "title": f"empty receiving of {r['quantity']} {r['sku']}",
+                  "check": "stock_put_away", "sku": r["sku"]} for r in receiving]
     others = await fetch_all("SELECT id FROM orders WHERE status = 'pending' AND dispatch_location <> %s ORDER BY id",
                              dock)
     subgoals += [{"id": f"o{o['id']}", "title": f"order {o['id']} (other dock)", "check": "order_untouched",
@@ -229,8 +230,9 @@ def plan_tools(tool_cls, params) -> list:
     return [tool_cls(
         "update_plan",
         "Write or revise the plan. create: one subgoal per order or chore, each with a post-condition check; with "
-        "dispatch_location it starts from one subgoal per order of that area (checks from the current allocation, "
-        "id o<order>) and your subgoals override or extend it; replaces any active plan. add: add subgoals. update: "
+        "dispatch_location it starts from facts only (order_dispatched per open order of that area, order_withheld per "
+        "held or cancelled one, stock_put_away per SKU in receiving, order_untouched for other areas; id o<order>) "
+        "and your subgoals override or extend it; replaces any active plan. add: add subgoals. update: "
         "set a subgoal's status (done runs its check) and optionally change its check or target.",
         params({"action": {"type": "string", "enum": ["create", "add", "update"]},
                 "objective": {"type": "string"}, "dispatch_location": {"type": "string"},

@@ -39,8 +39,6 @@ class Settings(BaseSettings):
     sim_scenario: str = "default"
     sim_seed: int = 0
     sim_robot_paused: bool = False
-    sim_hold_order: int | None = None
-    sim_message_due: bool = False
 
 
 settings = Settings()

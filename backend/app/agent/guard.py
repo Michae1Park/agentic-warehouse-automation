@@ -10,7 +10,7 @@ from ..db import fetch_one
 
 TIERS = {
     "plan": {"report_exception"},
-    "actuate": {"fulfill_orders", "count_stock", "move_stock", "close_shift"},
+    "actuate": {"fulfill_orders", "count_stock", "move_stock"},
     "destructive": {"change_order", "close_location"},
 }
 TOOL_TIER = {tool: tier for tier, tools in TIERS.items() for tool in tools}

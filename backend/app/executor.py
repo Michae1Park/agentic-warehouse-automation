@@ -57,9 +57,6 @@ class TaskExecutor:
         task = await self._claim_next_task()
         if task:
             await self._run_task(task)
-        elif settings.sim_hold_order is not None and await fetch_one(
-                "SELECT id FROM tasks WHERE order_id = %s AND status = 'queued'", settings.sim_hold_order):
-            settings.sim_message_due = True
         return task is not None
 
     async def _claim_next_task(self) -> dict | None:
@@ -69,7 +66,6 @@ class TaskExecutor:
             WHERE id = (
                 SELECT id FROM tasks
                 WHERE robot_id = %s AND status IN ('running', 'queued')
-                  AND (%s::int IS NULL OR order_id IS DISTINCT FROM %s::int)
                   AND NOT EXISTS (
                       SELECT 1 FROM tasks paused
                       WHERE paused.robot_id = tasks.robot_id AND paused.status = 'planned'
@@ -80,7 +76,7 @@ class TaskExecutor:
             )
             RETURNING *
             """,
-            self.robot.robot_id, settings.sim_hold_order, settings.sim_hold_order,
+            self.robot.robot_id,
         )
 
     async def _next_step(self, task_id: int) -> dict | None:

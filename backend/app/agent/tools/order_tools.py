@@ -1,11 +1,10 @@
-from collections import defaultdict
-
 from ... import shift, warehouse
 from ...db import fetch_all, fetch_one
 from ...warehouse import WarehouseError
 from .base import DOCK, ORDER_ID, ORDER_IDS, Result, Tool, ToolContext, blocked, params, step
 
 OPEN = ("pending", "in_progress")
+RECEIVING = "STAGING-1"
 
 
 def _merge_units(target: dict, units: dict | None) -> None:
@@ -13,29 +12,62 @@ def _merge_units(target: dict, units: dict | None) -> None:
         target[sku] = target.get(sku, 0) + n
 
 
-async def _clear_blockers(order_ids: list[int]) -> list[dict]:
-    blocked_tasks = await fetch_all("SELECT id, order_id FROM tasks WHERE order_id = ANY(%s) AND status = 'planned' "
-                                    "AND error LIKE 'blocked%%' ORDER BY id", order_ids)
-    for task in blocked_tasks:
-        await warehouse.clear_blocker(task["id"])
+def _short_code(error: str) -> str:
+    return "manual_only" if "robot-pickable" in error else "short_stock"
+
+
+async def _resume(task_id: int) -> bool:
+    while True:
+        try:
+            if await warehouse.reallocate_missing_stock(task_id, include_receiving=True) is None:
+                return False
+        except WarehouseError:
+            return True
+
+
+async def _fulfill_one(ctx: ToolContext, result: Result, order_id: int, dock: str) -> None:
+    task = await fetch_one("SELECT id, status, error FROM tasks WHERE order_id = %s AND status IN ('planned', 'queued', "
+                           "'running') ORDER BY id DESC LIMIT 1", order_id)
+    error = (task or {}).get("error") or ""
+    if task and task["status"] in ("queued", "running"):
+        result.add(order_id, "in_flight", task_ids=[task["id"]])
+    elif task and error.startswith("blocked"):
+        async with step(ctx, "clear_blocker", task_id=task["id"]):
+            await warehouse.clear_blocker(task["id"])
+            await warehouse.dispatch_task(task["id"])
+        result.add(order_id, "resumed", task_ids=[task["id"]], unblocked_task_ids=[task["id"]])
+    elif task and error.startswith("item_not_found"):
+        async with step(ctx, "reallocate", task_id=task["id"]):
+            filled = await _resume(task["id"])
+        if not filled:
+            result.add(order_id, "paused", "short_stock", task_ids=[task["id"]])
+            result.block(order_id, "short_stock", f"task {task['id']} is paused: {error[:120]}; no free stock covers it")
+            return
         await warehouse.dispatch_task(task["id"])
-    return blocked_tasks
-
-
-async def _returned_units(task_ids: list[int]) -> dict[int, dict]:
-    rows = await fetch_all("SELECT id, plan->'returned' AS returned FROM tasks WHERE id = ANY(%s)", task_ids)
-    return {r["id"]: r["returned"] or {} for r in rows}
-
-
-def _flag_code(reason: str) -> str:
-    return "manual_only" if reason == "manual handling" else "short_stock"
+        result.add(order_id, "resumed", task_ids=[task["id"]])
+    elif task:
+        await warehouse.dispatch_task(task["id"])
+        result.add(order_id, "dispatched", task_ids=[task["id"]])
+    else:
+        try:
+            async with step(ctx, "plan_fulfillment", order_id=order_id):
+                planned = await warehouse.plan_fulfillment(order_id, ctx.robot_id, dock, ctx.conversation_id,
+                                                           include_receiving=True)
+        except WarehouseError as failure:
+            code = _short_code(str(failure))
+            result.add(order_id, "not_started", code)
+            result.block(order_id, code, str(failure)[:300])
+            return
+        await warehouse.dispatch_task(planned["task_id"])
+        cross_dock = any(p["location_id"] == RECEIVING for p in planned["picks"])
+        result.add(order_id, "dispatched", task_ids=[planned["task_id"]], cross_dock=cross_dock or None)
+    result.wait_for(*result.items[-1].get("changes", {}).get("task_ids", []))
 
 
 async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: list[int]):
     result = Result()
     rows = await fetch_all("SELECT id, status, dispatch_location FROM orders WHERE id = ANY(%s)", order_ids)
     found = {r["id"]: r for r in rows}
-    named = []
     for order_id in order_ids:
         row = found.get(order_id)
         if not row:
@@ -48,72 +80,19 @@ async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: li
             result.add(order_id, "skipped", "not_open")
             result.block(order_id, "not_open", row["status"])
         else:
-            named.append(order_id)
-    if not named:
-        return result.envelope()
-
-    async with step(ctx, "clear_blockers", orders=named):
-        unblocked = await _clear_blockers(named)
-    async with step(ctx, "plan_shift", orders=named):
-        report = await shift.plan_shift(dispatch_location, ctx.robot_id, ctx.conversation_id, named, put_away=False)
-
-    outcomes: dict[int, tuple[str, str | None, str]] = {}
-    changes: dict[int, dict] = defaultdict(lambda: defaultdict(list))
-    for entry in report["dispatched"]:
-        outcomes[entry["order_id"]] = ("dispatched", None, "")
-        changes[entry["order_id"]]["task_ids"].append(entry["task_id"])
-        result.wait_for(entry["task_id"])
-    for entry in report["resumed"]:
-        outcomes[entry["order_id"]] = ("resumed", None, "")
-        changes[entry["order_id"]]["task_ids"].append(entry["task_id"])
-        result.wait_for(entry["task_id"])
-    for entry in report["in_flight"]:
-        if entry["order_id"] in named:
-            outcomes[entry["order_id"]] = ("in_flight", None, "")
-            result.wait_for(entry["task_id"])
-    for entry in report["deferred"]:
-        if entry["order_id"] in named:
-            outcomes[entry["order_id"]] = ("deferred", "waits_for_higher_priority", entry["reason"])
-    for entry in report["flagged"]:
-        outcomes[entry["order_id"]] = ("flagged", _flag_code(entry["reason"]), entry["reason"])
-    for task in unblocked:
-        changes[task["order_id"]]["unblocked_task_ids"].append(task["id"])
-
-    released = await fetch_all("SELECT id, order_id, kind FROM tasks WHERE id = ANY(%s)", report["released_tasks"])
-    for task in released:
-        changes[task["order_id"] or f"task {task['id']}"]["cancelled_task_ids"].append(task["id"])
-        if not task["order_id"]:
-            outcomes[f"task {task['id']}"] = ("cancelled", None, f"{task['kind']} task freed stock for higher priority")
-    returns = report.get("returned_to_shelf", [])
-    units = await _returned_units([r["return_task"] for r in returns if r["return_task"]])
-    for entry in returns:
-        order_changes = changes[entry["order_id"]]
-        order_changes["cancelled_task_ids"].append(entry["cancelled_task"])
-        if entry["return_task"]:
-            order_changes["return_task_ids"].append(entry["return_task"])
-            returned = order_changes.setdefault("returned_units", {})
-            _merge_units(returned, units.get(entry["return_task"]))
-            result.wait_for(entry["return_task"])
-
-    for order_id in named:
-        if order_id not in outcomes:
-            outcomes[order_id] = ("blocked", "needs_review", "no allocation decision; check get_shift_state")
-    for item_id in [*named, *(k for k in {**outcomes, **changes} if k not in named)]:
-        outcome, code, detail = outcomes.get(item_id, ("changed", None, ""))
-        result.add(item_id, outcome, code, **{k: v for k, v in changes.get(item_id, {}).items()})
-        if code and code != "waits_for_higher_priority":
-            result.block(item_id, code, detail)
+            await _fulfill_one(ctx, result, order_id, dispatch_location)
     return result.envelope()
 
 
-ACTIONS = ("hold", "release", "cancel", "set_priority", "set_dock")
-OUTCOME = {"hold": "on_hold", "release": "released", "cancel": "cancelled", "set_priority": "priority_set",
+ACTIONS = ("hold", "release", "cancel", "requeue", "set_priority", "set_dock")
+OUTCOME = {"hold": "on_hold", "release": "released", "cancel": "cancelled", "requeue": "requeued",
+           "set_priority": "priority_set",
            "set_dock": "dock_set"}
 
 
 def _already(action: str, order: dict, priority: int | None, dock: str | None) -> bool:
     return {"hold": order["status"] == "on_hold", "cancel": order["status"] == "cancelled",
-            "release": order["status"] in OPEN, "set_priority": order["priority"] == priority,
+            "release": order["status"] in OPEN, "requeue": False, "set_priority": order["priority"] == priority,
             "set_dock": order["dispatch_location"] == dock}[action]
 
 
@@ -147,6 +126,8 @@ async def change_order(ctx: ToolContext, order_id: int, action: str, reason: str
                 report = await shift.withdraw_order(order_id, status, reason, ctx.robot_id, ctx.conversation_id)
             elif action == "release":
                 report = await shift.release_hold(order_id, reason)
+            elif action == "requeue":
+                report = await shift.requeue_order(order_id, reason, ctx.robot_id, ctx.conversation_id)
             elif action == "set_priority":
                 report = await shift.set_priority(order_id, priority, reason)
             else:
@@ -175,18 +156,18 @@ async def report_exception(ctx: ToolContext, type: str, message: str, order_id: 
 
 ORDER_TOOLS = [
     Tool("fulfill_orders",
-         "Ship the named orders of one dispatch area, by priority (0 first, then 1). In code: allocates stock, "
-         "cross-docks from receiving, frees stock held by unstarted lower-priority orders, dispatches each order that "
-         "can be filled completely, resumes tasks paused on missing stock, clears blocked picks, returns picked units "
-         "of orders that can no longer be filled, and flags orders that cannot be filled or need manual handling. "
-         "Only the named orders are started. Returns one item per order with its outcome, reason code and changes. "
-         "Safe to call again: orders in flight are reported, not dispatched twice. Call again after any stock change.",
+         "Ship each named order of one dispatch area, one after another in the order given. Per order: resume a task "
+         "paused on missing stock from other free stock, clear a blocked pick, or reserve free stock (shelves, then "
+         "receiving) and dispatch. An order that free stock cannot fill completely is not started (short_stock); it "
+         "never takes stock reserved by another order and nothing is flagged for you. Returns one item per order "
+         "with its outcome, reason code and changes. Safe to call again: orders in flight are not dispatched twice.",
          params({"dispatch_location": DOCK, "order_ids": ORDER_IDS}, ["dispatch_location", "order_ids"]),
          fulfill_orders),
     Tool("change_order",
-         "Change one order: hold (not shipped this shift), release (lift a hold), cancel, set_priority (0 ranks ahead "
-         "of every priority 1 order, 3 lowest) or set_dock (ship from another dispatch area). Open tasks are cancelled "
-         "and picked units returned to shelves; call fulfill_orders afterwards to ship it if it should still ship. "
+         "Change one order: hold (not shipped this shift), release (lift a hold), cancel, requeue (cancel its open "
+         "tasks and free its stock; it stays pending), set_priority (0 ranks ahead of every priority 1 order, 3 "
+         "lowest) or set_dock (ship from another dispatch area). Open tasks are cancelled and picked units returned to "
+         "shelves; call fulfill_orders afterwards if it should still ship. "
          "Blocked with task_running while the robot works on it. No-op if the order is already in that state.",
          params({"order_id": ORDER_ID,
                  "action": {"type": "string", "enum": list(ACTIONS)},
@@ -195,7 +176,7 @@ ORDER_TOOLS = [
                  "dispatch_location": DOCK}, ["order_id", "action", "reason"]),
          change_order),
     Tool("report_exception",
-         "Escalate to a human: an order not shipped, or a blocker you cannot resolve. Not for routine retries.",
+         "Flag an order that will not ship (with its order_id and why), or escalate a blocker you cannot resolve.",
          params({"type": {"type": "string", "description": "Short code, e.g. stock_shortage"},
                  "message": {"type": "string"}, "order_id": ORDER_ID}, ["type", "message"]),
          report_exception),

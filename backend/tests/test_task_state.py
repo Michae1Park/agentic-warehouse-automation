@@ -63,10 +63,9 @@ async def test_released_order_can_be_planned_again(executor):
     await shift.release_task(task_id, ROBOT, CONVERSATION)
     await set_stock("SKU-1001", {"B-01-1": 1})
 
-    report = await shift.plan_shift("DISPATCH-1", ROBOT, CONVERSATION)
+    await dispatch(1)
     await drain(executor)
 
-    assert [d["order_id"] for d in report["dispatched"]] == [1]
     assert await order_status(1) == "completed"
 
 

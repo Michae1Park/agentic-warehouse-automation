@@ -72,27 +72,38 @@ async def test_fulfill_orders_flags_an_order_it_cannot_fill(executor):
 
     result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
 
-    assert item(result, 1)["outcome"] == "flagged"
+    assert item(result, 1)["outcome"] == "not_started"
     assert codes(result) == {1: "short_stock"}
+    assert not await fetch_one("SELECT id FROM exceptions WHERE order_id = 1")
 
 
-async def test_fulfill_orders_preempts_an_unstarted_lower_priority_order(clean_db):
+async def test_fulfill_orders_never_takes_reserved_stock(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(3, 3, {"SKU-1001": 1})
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [3])
+    await add_order(1, 1, {"SKU-1001": 1})
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+
+    assert codes(result) == {1: "short_stock"}
+    assert await fetch_one("SELECT id FROM tasks WHERE order_id = 3 AND status = 'queued'")
+
+
+async def test_requeue_frees_stock_for_a_higher_priority_order(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 1})
     await add_order(3, 3, {"SKU-1001": 1})
     low = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [3])
     await add_order(1, 1, {"SKU-1001": 1})
 
-    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+    requeued = await order_tools.change_order(CONTEXT, 3, "requeue", "P1 needs the stock")
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1, 3])
 
-    assert result["status"] == "partial"
+    assert item(requeued, 3)["changes"]["cancelled_task_ids"] == item(low, 3)["changes"]["task_ids"]
     assert item(result, 1)["outcome"] == "dispatched"
-    victim = item(result, 3)
-    assert victim["outcome"] == "flagged"
-    assert victim["changes"]["cancelled_task_ids"] == item(low, 3)["changes"]["task_ids"]
     assert codes(result) == {3: "short_stock"}
 
 
-async def test_fulfill_orders_flags_and_cancels_a_task_paused_on_phantom_stock(executor):
+async def test_fulfill_orders_reports_a_task_paused_on_phantom_stock(executor):
     await set_stock("SKU-1001", {"A-01-1": 1})
     hide("A-01-1", "SKU-1001")
     await add_order(1, 1, {"SKU-1001": 1})
@@ -102,8 +113,23 @@ async def test_fulfill_orders_flags_and_cancels_a_task_paused_on_phantom_stock(e
     result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
 
     assert result["status"] == "blocked"
-    assert item(result, 1)["outcome"] == "flagged"
-    assert paused in item(result, 1)["changes"]["cancelled_task_ids"]
+    assert item(result, 1)["outcome"] == "paused"
+    assert item(result, 1)["changes"]["task_ids"] == [paused]
+
+
+async def test_fulfill_orders_resumes_a_paused_task_from_other_bins(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1, "B-01-1": 1})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    paused = await dispatch(1)
+    await drain(executor)
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+    await drain(executor)
+
+    assert item(result, 1)["outcome"] == "resumed"
+    assert item(result, 1)["changes"]["task_ids"] == [paused]
+    assert await order_status(1) == "completed"
 
 
 async def test_fulfill_orders_called_twice_does_not_dispatch_twice(clean_db):
@@ -239,9 +265,10 @@ async def test_close_shift_lists_orders_neither_shipped_nor_flagged(executor):
 
     result = await with_robot(executor, shift_tools.close_shift(CONTEXT, "DISPATCH-1"))
 
-    assert result["status"] == "partial"
+    assert result["status"] == "blocked"
     assert codes(result) == {2: "unhandled_order"}
-    assert result["phases"] == {"robot_wait": "done", "orders": "done", "put_away": "done", "leftovers": "done"}
+    assert result["phases"] == {"robot_wait": "done", "leftovers": "pending"}
+    assert await order_status(2) == "pending"
 
 
 async def test_close_shift_times_out_with_phases(clean_db):
@@ -309,7 +336,7 @@ async def test_internal_steps_are_traced_as_child_spans(clean_db):
 
     await order_tools.fulfill_orders(ToolContext(CONVERSATION, ROBOT, tracer=tracer), "DISPATCH-1", [1])
 
-    assert tracer.names == [("step", "clear_blockers"), ("step", "plan_shift")]
+    assert tracer.names == [("step", "plan_fulfillment")]
 
 
 async def test_unexpected_blocker_forces_a_plan_revision(clean_db):
@@ -349,6 +376,17 @@ async def test_update_plan_create_starts_from_the_dock_orders(clean_db):
     checks = {s["key"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"])}
     assert {k: checks[k] for k in ("o1", "o2", "o3")} == {
         "o1": "order_dispatched", "o2": "order_withheld", "o3": "order_untouched"}
+
+
+async def test_plan_template_states_facts_not_allocation(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(2, 2, {"SKU-1001": 1})
+
+    subgoals = await decomposition.dock_subgoals("DISPATCH-1")
+
+    orders = {s["id"]: s["check"] for s in subgoals if s.get("order_id")}
+    assert orders == {"o1": "order_dispatched", "o2": "order_dispatched"}
 
 
 async def test_execute_tools_wait_for_a_plan(clean_db):
