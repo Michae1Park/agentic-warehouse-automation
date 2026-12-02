@@ -178,3 +178,26 @@ async def test_an_empty_bin_strands_every_pick_the_task_still_has_there(executor
 
     assert (await task(task_id))["status"] == "planned"
     assert await support.invariant_violations() == []
+
+
+async def test_closing_the_target_bin_of_a_return_reroutes_the_units(executor, monkeypatch):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await set_stock("SKU-1002", {"A-02-1": 2})
+    await add_order(1, 1, {"SKU-1001": 1, "SKU-1002": 1})
+    original = executor.robot.pick
+
+    async def slip_on_second_sku(sku, location_id, point=None):
+        if sku == "SKU-1002":
+            raise RobotError("grasp_failed", f"grasp of {sku} at {location_id} slipped")
+        await original(sku, location_id, point)
+
+    monkeypatch.setattr(executor.robot, "pick", slip_on_second_sku)
+    await dispatch(1)
+    await executor.run_once()
+    returning = await fetch_one("SELECT id, plan FROM tasks WHERE plan ? 'returned'")
+    target = (await fetch_one("SELECT args FROM task_steps WHERE task_id = %s AND action = 'stow'",
+                              returning["id"]))["args"]["location_id"]
+    await shift.quarantine(target, "spill", ROBOT, CONVERSATION)
+    await drain(executor)
+
+    assert (await fetch_one("SELECT tote FROM robots WHERE id = %s", ROBOT))["tote"] == []

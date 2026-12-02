@@ -63,7 +63,7 @@ async def _in_tote(picked: dict[str, int], robot_id: str) -> dict[str, int]:
 
 async def _return_picks(task_id: int, order_id: int | None, robot_id: str, conversation_id: str | None,
                         cancel: bool = True) -> int | None:
-    picked = await _in_tote(await (_picked(task_id) if cancel else _carried(task_id)), robot_id)
+    picked = await _in_tote(await _carried(task_id), robot_id)
     if cancel:
         await warehouse.cancel_task(task_id)
     if not picked:

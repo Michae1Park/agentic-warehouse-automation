@@ -90,8 +90,17 @@ async def tote_violations() -> list[str]:
                JOIN tasks t ON t.id = s.task_id WHERE t.status = ANY(%s) AND s.action = 'stow'
                  AND s.status IN ('pending', 'running') GROUP BY 1""", list(OPEN_TASK)):
         held[row["sku"]] = held.get(row["sku"], 0) + row["n"]
-    return [f"tote holds {n} {sku} but open tasks account for {held.get(sku, 0)}"
-            for sku, n in tote.items() if n > held.get(sku, 0)]
+    found = [f"tote holds {n} {sku} but open tasks account for {held.get(sku, 0)}"
+             for sku, n in tote.items() if n > held.get(sku, 0)]
+    if found:
+        for row in await fetch_all("SELECT id, kind, order_id, status, error, plan FROM tasks ORDER BY id"):
+            picked = await shift._picked(row["id"])
+            if picked or row["plan"].get("returned"):
+                stows = await fetch_all("SELECT status, args FROM task_steps WHERE task_id = %s AND action = 'stow'",
+                                        row["id"])
+                found.append(f"  task {row['id']} {row['kind']} order {row['order_id']} {row['status']} "
+                             f"picked {picked} plan {row['plan']} stows {stows}")
+    return found
 
 
 async def order_violations() -> list[str]:
@@ -164,7 +173,7 @@ async def test_random_agent_keeps_the_invariants(executor, acknowledged, case, s
             await fire_due()
             name, args = driver.call()
             outcome = await asyncio.wait_for(loop._call_tool(CONTEXT, name, json.dumps(args)), 60)
-            log.append(f"{step} {name} {json.dumps(args)} -> {json.dumps(outcome, default=str)[:160]}")
+            log.append(f"{step} {name} {json.dumps(args)} -> {json.dumps(outcome, default=str)[:int(os.environ.get("STRESS_LOG_CHARS", "160"))]}")
             await quiet()
             found = await violations()
             assert not found, "\n".join([*found, "", *log[-12:]])
