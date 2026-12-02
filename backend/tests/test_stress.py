@@ -83,7 +83,12 @@ async def tote_violations() -> list[str]:
     for task in await fetch_all("SELECT id FROM tasks WHERE status = ANY(%s)", list(OPEN_TASK)):
         for sku, n in (await shift._picked(task["id"])).items():
             held[sku] = held.get(sku, 0) + n
-    return [f"tote holds {n} {sku} but open tasks picked {held.get(sku, 0)}"
+    for row in await fetch_all(
+            """SELECT s.args->>'sku' AS sku, SUM((s.args->>'quantity')::int)::INT AS n FROM task_steps s
+               JOIN tasks t ON t.id = s.task_id WHERE t.status = ANY(%s) AND s.action = 'stow'
+                 AND s.status IN ('pending', 'running') GROUP BY 1""", list(OPEN_TASK)):
+        held[row["sku"]] = held.get(row["sku"], 0) + row["n"]
+    return [f"tote holds {n} {sku} but open tasks account for {held.get(sku, 0)}"
             for sku, n in tote.items() if n > held.get(sku, 0)]
 
 
