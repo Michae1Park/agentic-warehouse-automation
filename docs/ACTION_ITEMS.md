@@ -60,6 +60,8 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 - [ ] Root-cause the concurrent agent runs from the overlap log
 - [x] Regression tests for every software/benchmark bug found in the seed-0 audit (2026-12-02): 15 tests, each fails on the old code
 - [ ] Harden the sim environment before the full LLM eval (2026-12-02, user decision): (1) LLM-free random-agent stress test with invariants after every step, (2) scripted reference policy as a case smoke test, (3) replay recorded LLM traces, (4) freeze env + checks as v1; later changes only for a broken invariant or reproduced bug
+  - Stress test `backend/tests/test_stress.py` (`STRESS=1`): random valid tool calls on every case with the robot running; after each step checks reservations, conservation, tote units, open tasks vs order status; at the end queue liveness. Found: failed task leaked the reservations of its unvisited picks (old bug), `report_exception` crashed on an unknown order. 5 seeds × 150 steps: 50/50 pass
+  - Not covered yet: agent-loop concurrency (two runs in one conversation) — needs a fake-LLM stress with task events
 - [ ] Seed-0 run 2 with the fixes (paused until the environment is frozen) (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
