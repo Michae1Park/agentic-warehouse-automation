@@ -8,7 +8,7 @@ class Settings(BaseSettings):
     llm_model: str = "qwen3.8-27b"
     llm_thinking: bool = False
     llm_thinking_budget: int | None = None
-    agent_max_iterations: int = 40
+    agent_max_iterations: int = 200
     agent_temperature: float = 0.2
     llm_context_tokens: int = 32768
     compaction_threshold: float = 0.8
