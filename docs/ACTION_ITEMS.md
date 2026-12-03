@@ -67,6 +67,7 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - Not covered yet: agent-loop concurrency (two runs in one conversation) — needs a fake-LLM stress with task events
 - [x] Seed-0 run 2 on `benchmark-v1`: 1/10 pass; every other check passes in every case except B1 (9/10) — agent flags short orders instead of requeuing queued lower-priority holders. No software bugs
 - [x] Long cases (`second-wave-long`, `full-disruption-long`, tag `benchmark-v1.1`): 0/2; B1 amplified (33/56 flagged), B6 once; no compaction triggered (event-driven runs stay short); tool-call limit raised 40 → 200
+- [x] Refactor: experiment parameters in `backend/tunables.yaml` (one file, grouped), variant files via `--tunables`, effective values saved per run, H1–H5 on/off switches added, tote-return attempts made tunable, reset no longer overwrites tunables with hardcoded defaults. Defaults unchanged, so `benchmark-v1.1` results stay valid
 - [ ] Agent: revisit flagged orders when stock is freed or found (long-case finding)
 - [ ] Next: agent fix for freeing stock held by queued lower-priority orders, then rerun seed 0 (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`

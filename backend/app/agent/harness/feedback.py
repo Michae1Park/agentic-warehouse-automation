@@ -15,6 +15,8 @@ SKU_PATTERN = re.compile(r"SKU-\d+")
 
 
 async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: list[int] | None = None) -> str:
+    if not settings.harness_replan:
+        return ""
     order_ids = [o for o in order_ids or [] if o]
     skus = set(SKU_PATTERN.findall(f"{reason} {text}"))
     for order_id in order_ids:
@@ -51,7 +53,7 @@ async def _unexpected(conversation_id: str, blockers: list[dict]) -> list[dict]:
 
 
 async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) -> str | None:
-    if name in decomposition.PLAN_TOOL_NAMES:
+    if name in decomposition.PLAN_TOOL_NAMES or not settings.harness_replan:
         return None
     result = outcome.get("result")
     if isinstance(result, dict) and result.get("status") in ("partial", "blocked"):
@@ -75,7 +77,7 @@ async def after_tool(conversation_id: str, name: str, args: str, outcome: dict) 
 
 
 async def on_event(conversation_id: str, message: str) -> str | None:
-    if not message.startswith("[SYSTEM EVENT]"):
+    if not message.startswith("[SYSTEM EVENT]") or not settings.harness_replan:
         return None
     if "item_not_found" not in message and "Findings" not in message and "failed" not in message:
         return None

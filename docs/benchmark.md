@@ -94,6 +94,7 @@ Firing sequence: pause the robot → wait until no task is running → apply →
 | LLM | vLLM serving Qwen3.8-27B FP8 on `localhost:8001` (`docker compose up -d llm`, or an existing server) |
 | Backend | Local, not the Docker backend: `scripts/eval_backend.sh start` (mock robot, seed path, CPUs 16–31; stops any old instance and waits for it to exit). Only one backend may run the executor per database: a second one refuses to start |
 | Isaac Sim | Not used |
+| Tunables | `backend/tunables.yaml`: every parameter meant for experiments (tool-call limit, stall trigger, harness H1–H5 switches, LLM, compaction, safety tiers, robot retries). A variant file overrides only the keys it sets: `python3 eval/benchmark.py --tunables eval/tunables/compaction-12k.yaml` restarts the backend with it. Each run writes the effective values to `<out>/tunables.json`. Environment variables override both |
 
 ## Execution
 

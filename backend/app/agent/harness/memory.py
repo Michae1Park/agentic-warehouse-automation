@@ -85,10 +85,11 @@ async def compact(client, conversation_id: str, messages: list[dict], ids: list[
     )
     summary = response.choices[0].message.content or ""
     content = f"[CONTEXT COMPACTED] Earlier messages were summarized.\nSummary so far:\n{summary}"
-    content += (f"\n[HARNESS RE-ANCHOR]\nOriginal request: {await original_request(conversation_id)}\n"
-                f"Current state (from the database):\n{await state_snapshot(conversation_id)}\n"
-                "Stock numbers seen before this point may be stale; look them up again before relying on them.\n"
-                + await decomposition.plan_message(conversation_id))
+    if settings.harness_reanchor:
+        content += (f"\n[HARNESS RE-ANCHOR]\nOriginal request: {await original_request(conversation_id)}\n"
+                    f"Current state (from the database):\n{await state_snapshot(conversation_id)}\n"
+                    "Stock numbers seen before this point may be stale; look them up again before relying on them.\n"
+                    + await decomposition.plan_message(conversation_id))
     upto = max((i for i in ids[1:start] if i is not None), default=None)
     if upto is None:
         return messages, ids

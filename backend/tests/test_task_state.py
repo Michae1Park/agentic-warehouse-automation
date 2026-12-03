@@ -1,3 +1,4 @@
+from app.config import settings
 from app import shift, warehouse
 from app.db import fetch_all, fetch_one, pool
 from app.robot.gateway import RobotError
@@ -157,7 +158,7 @@ async def test_returns_that_keep_failing_escalate_instead_of_looping(executor, m
     await warehouse.dispatch_task(planned["task_id"])
     await drain(executor)
 
-    assert len(await fetch_all("SELECT id FROM tasks WHERE status = 'failed'")) == 1 + shift.MAX_RETURN_ATTEMPTS
+    assert len(await fetch_all("SELECT id FROM tasks WHERE status = 'failed'")) == 1 + settings.tote_return_attempts
     assert await fetch_one("SELECT id FROM exceptions WHERE type = 'tote_stuck' AND status = 'open'")
 
 

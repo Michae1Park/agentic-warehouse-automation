@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import Callable
 
 from . import warehouse
+from .config import settings
 from .db import fetch_all, fetch_one, pool
 from .warehouse import WarehouseError
 
@@ -34,7 +35,6 @@ async def _picked(task_id: int) -> dict[str, int]:
     return {r["sku"]: r["n"] for r in rows if r["n"] > 0}
 
 
-MAX_RETURN_ATTEMPTS = 3
 
 
 async def _return_attempt(task_id: int) -> int:
@@ -69,7 +69,7 @@ async def _return_picks(task_id: int, order_id: int | None, robot_id: str, conve
     if not picked:
         return None
     attempt = 1 if cancel else (await _return_attempt(task_id)) + 1
-    if attempt > MAX_RETURN_ATTEMPTS:
+    if attempt > settings.tote_return_attempts:
         await warehouse.raise_exception("tote_stuck", f"Robot tote still holds {picked} after {attempt - 1} failed "
                                         f"returns (task {task_id}); empty it by hand", "critical", task_id=task_id)
         return None

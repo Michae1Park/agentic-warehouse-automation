@@ -1,6 +1,8 @@
 import argparse
 import json
 import math
+import os
+import subprocess
 import threading
 import time
 import urllib.error
@@ -140,7 +142,12 @@ def main() -> None:
     parser.add_argument("--time-scale", type=float, default=20.0)
     parser.add_argument("--limit-s", type=float, default=2700)
     parser.add_argument("--out", default="eval/results/benchmark")
+    parser.add_argument("--tunables", help="restart the backend with this tunables file before running")
     args = parser.parse_args()
+    if args.tunables:
+        env = {**os.environ, "TUNABLES_PATH": str(Path(args.tunables).resolve())}
+        subprocess.run([str(Path(__file__).resolve().parent.parent / "scripts" / "eval_backend.sh"), "start"],
+                       env=env, check=True)
 
     out = Path(args.out)
     (out / "runs").mkdir(parents=True, exist_ok=True)
@@ -150,6 +157,9 @@ def main() -> None:
             print(f"{case} seed {seed}", flush=True)
             loaded = reset(args.api, {"scenario": case, "seed": seed, "time_scale": args.time_scale,
                                       "agent_approval_tiers": [], "cancel_queued": True})
+            if not rows:
+                (out / "tunables.json").write_text(json.dumps(call(args.api, "/api/sim/tunables"), indent=1,
+                                                              default=sorted))
             conversation = f"bench-{case}-{seed}-{uuid.uuid4().hex[:6]}"
             started = time.time()
             ending = drive(args.api, conversation, loaded["request"], args.limit_s)

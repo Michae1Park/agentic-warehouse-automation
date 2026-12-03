@@ -1,4 +1,5 @@
 from ... import shift
+from ...config import settings
 from ...db import fetch_all, fetch_one
 from ...warehouse import WarehouseError
 from . import feedback, memory, verification
@@ -119,7 +120,7 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
     revised = {**subgoal, "check_type": check or subgoal["check_type"], "order_id": order_id or subgoal["order_id"],
                "task_id": task_id or subgoal["task_id"]}
     reply = {"id": id, "status": status}
-    if status == "done":
+    if status == "done" and settings.harness_checks:
         state, reason = await verification.verify(revised)
         if state != "ok":
             reply = {"id": id, "status": subgoal["status"], "check": state, "reason": reason}
@@ -204,7 +205,7 @@ async def plan_message(conversation_id: str) -> str:
 
 
 async def gate(conversation_id: str, tool_name: str) -> str | None:
-    if tool_name not in ROBOT_TOOLS:
+    if tool_name not in ROBOT_TOOLS or not settings.harness_plan:
         return None
     plan = await active_plan(conversation_id)
     if not plan:

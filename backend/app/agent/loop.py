@@ -30,8 +30,14 @@ TOOL_GUIDE = (PROMPTS / "tools.md").read_text().strip()
 ROBOT_TOOLS = {"fulfill_orders", "close_shift", "count_stock", "move_stock"}
 
 
+def tool_schemas() -> list[dict]:
+    if settings.harness_plan:
+        return TOOL_SCHEMAS
+    return [s for s in TOOL_SCHEMAS if s["function"]["name"] not in decomposition.PLAN_TOOL_NAMES]
+
+
 def system_prompt() -> str:
-    parts = [GENERAL_RULES, TOOL_GUIDE, HARNESS_PLAN, POLICIES]
+    parts = [GENERAL_RULES, TOOL_GUIDE, *([HARNESS_PLAN] if settings.harness_plan else []), POLICIES]
     if settings.injection_defense:
         parts.append(guard.SECURITY_RULES)
     return "\n\n".join(parts)
@@ -264,13 +270,14 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             async with tracer.span("harness", "compaction", messages=len(messages)):
                 messages, ids = await memory.compact(client, conversation_id, messages, ids)
             last_prompt, added_chars = 0, sum(len(str(m.get("content") or "")) for m in messages)
-        request = [*messages, {"role": "user", "content": await decomposition.plan_message(conversation_id)}]
+        request = [*messages, {"role": "user", "content": await decomposition.plan_message(conversation_id)}] \
+            if settings.harness_plan else messages
         async with tracer.span("llm", settings.llm_model, messages=len(request)) as span:
             started = time.perf_counter()
             response = await client.chat.completions.create(
                 model=settings.llm_model,
                 messages=request,
-                tools=TOOL_SCHEMAS,
+                tools=tool_schemas(),
                 temperature=settings.agent_temperature,
                 extra_body=_thinking_options(),
             )

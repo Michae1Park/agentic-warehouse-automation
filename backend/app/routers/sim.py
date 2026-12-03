@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..agent.loop import cancel_runs
-from ..config import settings
+from ..config import TUNABLES_BASELINE, settings
 from ..db import fetch_all, fetch_one, pool
 from ..sim import benchmark, benchmark_checks
 from ..sim.world import FaultConfig, world
@@ -23,11 +23,11 @@ class ResetRequest(BaseModel):
     seed: int = 0
     generated_orders: int = 0
     faults: FaultConfig = FaultConfig()
-    recovery_enabled: bool = True
-    route_optimization: bool = True
+    recovery_enabled: bool | None = None
+    route_optimization: bool | None = None
     time_scale: float = 1.0
     scenario: str = "default"
-    agent_temperature: float = 0.2
+    agent_temperature: float | None = None
     compaction_tokens: int | None = None
     cancel_queued: bool = False
     agent_approval_tiers: list[str] | None = None
@@ -81,17 +81,14 @@ async def reset(request: ResetRequest, http_request: Request):
             benchmark.spec.clear()
 
     settings.sim_robot_paused = False
-    settings.recovery_enabled = request.recovery_enabled
-    settings.route_optimization = request.route_optimization
-    settings.agent_temperature = request.agent_temperature
-    settings.compaction_tokens = request.compaction_tokens
-    settings.llm_thinking_budget = request.llm_thinking_budget
+    settings.restore_tunables(TUNABLES_BASELINE)
     settings.sim_time_scale = request.time_scale
     settings.sim_scenario, settings.sim_seed = request.scenario, request.seed
     for name in ("agent_approval_tiers", "agent_allowed_tiers"):
         if getattr(request, name) is not None:
             setattr(settings, name, set(getattr(request, name)))
-    for name in ("injection_defense", "llm_thinking", "agent_token_budget", "agent_time_budget_s"):
+    for name in ("injection_defense", "llm_thinking", "llm_thinking_budget", "agent_token_budget", "agent_time_budget_s",
+                 "agent_temperature", "compaction_tokens", "recovery_enabled", "route_optimization"):
         if getattr(request, name) is not None:
             setattr(settings, name, getattr(request, name))
     missing = await world.load(request.seed, faults)
@@ -113,6 +110,11 @@ class Fire(BaseModel):
 def _require_case() -> None:
     if not benchmark.spec:
         raise HTTPException(409, "no benchmark case is loaded; reset with a benchmark scenario")
+
+
+@router.get("/tunables")
+async def tunables() -> dict:
+    return settings.tunables()
 
 
 @router.get("/benchmark")

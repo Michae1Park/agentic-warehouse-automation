@@ -1,4 +1,5 @@
 from ... import warehouse
+from ...config import settings
 from ...db import fetch_all, fetch_one
 from . import decomposition, memory
 
@@ -73,6 +74,8 @@ async def verify(subgoal: dict) -> tuple[str, str]:
 
 
 async def auto_close(plan_id: int) -> None:
+    if not settings.harness_auto_close:
+        return
     closed = False
     for s in await decomposition.plan_subgoals(plan_id):
         if s["status"] in decomposition.UNFINISHED and (await verify(s))[0] == "ok":
@@ -117,6 +120,8 @@ async def _stalled(conversation_id: str) -> tuple[dict | None, list[tuple[dict, 
 
 
 async def final_review(conversation_id: str) -> str | None:
+    if not (settings.harness_plan and settings.harness_checks):
+        return None
     if await _in_flight(conversation_id):
         return None
     plan, stalled = await _stalled(conversation_id)
