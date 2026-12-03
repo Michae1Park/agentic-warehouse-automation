@@ -127,6 +127,37 @@ First run on the frozen environment (stress gate passed: 100/100 random-agent ru
 | One robot executor per database (an old backend in graceful shutdown ran tasks and agent runs in parallel); cancelled runs close | Software bug |
 | Runner stops when the agent is done and the queue is blocked; records overlapping runs | Runner bug |
 
+### Long cases: seed 0, `benchmark-v1.1` (2026-12-03)
+
+Two cases at 3× length (48 dock orders, 3× stock, 3× hidden empty bins or second-wave orders, events spread over the shift), bringing the benchmark to 12 cases. Run with the per-run tool-call limit raised from 40 to 200 (run 2 never exceeded 37). Compaction threshold: 80% of the 32k window (~26.2k tokens).
+
+| Case | Pass | Checks passed | Failed checks | Tool calls | Agent runs | Max calls in one run | Prompt tokens (M) | Wall (min) |
+|---|---|---|---|---|---|---|---|---|
+| `second-wave-long` | ❌ | 10/11 | `B1_priority` | 282 | 52 | 67 | 3.0 | 30.3 |
+| `full-disruption-long` | ❌ | 14/16 | `B1_priority`, `B6_receiving_settled` | 252 | 60 | 91 | 4.3 | 32.6 |
+
+| Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | B10 | Case checks | Events |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `second-wave-long` | ❌ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | 0/0 | ✅ |
+| `full-disruption-long` | ❌ | ✅ | ✅ | ✅ | ✅ | ❌ | ✅ | ✅ | ✅ | ✅ | 5/5 | ✅ (5/5) |
+
+**Result: 0/2 passed.** No overlapping agent runs, no stuck tasks, no software bug found. Every robot-safety and accounting check (B4, B5, B7–B10) and every event check held over 250+ tool calls.
+
+| Failure | Case | Cause |
+|---|---|---|
+| B1 priority, scaled up | `second-wave-long` | Same limitation as run 2, amplified: 23 shipped, 33 flagged of 56. When an early pick found an empty bin, the agent saw "no free stock covers it" (stock reserved by queued lower-priority orders) and flagged P1 orders such as 5001 instead of requeuing the holders. Flagged orders were never revisited when stock was freed or found later by cycle counts |
+| B1 priority | `full-disruption-long` | Same: 3 priority-2 orders flagged short while stock was held by lower-priority work |
+| B6 receiving | `full-disruption-long` | Agent left 3 SKU-1001 in receiving, reporting "no shippable order left to use them", while flagged orders needed exactly that SKU. `close_shift` reported the leftover units; the agent misjudged them |
+
+**Long-horizon observations**
+
+| Concern | Observed |
+|---|---|
+| Context compaction | Never triggered: no single run reached ~26k prompt tokens. Work is split across 50–60 short, event-driven runs that re-read state from the database, so context per run stays small |
+| Cost | 3–4.3 M prompt tokens per shift (~4× the 16-order cases), mostly resent history within runs |
+| Tool-call limit | Mattered: one run used 91 calls, which the old limit of 40 would have cut off |
+| Drift, loops | None beyond repeated end-of-shift summaries after each task event |
+
 ### Run 1: seed 0, before the fixes (2026-12-02)
 
 Scored with the old checks (B1–B9); 9 of its 21 failed checks were software or benchmark bugs, fixed for run 2.
