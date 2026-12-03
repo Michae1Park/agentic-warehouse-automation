@@ -23,20 +23,24 @@ def load_tunables(path: Path = TUNABLES_PATH) -> dict:
 
 
 class Settings(BaseSettings):
+    # Infrastructure: documented in .env.example, set per machine through the environment.
     database_url: str = "postgresql://warehouse:warehouse@localhost:5432/warehouse"
     cors_origins: list[str] = ["http://localhost:5173"]
     llm_base_url: str = "http://localhost:8001/v1"
     robot_ids: list[str] = ["amr-01"]
-    sim_time_scale: float = 1.0
     seed_sql_path: str = "/srv/db/02_seed.sql"
     robot_backend: str = "mock"
     isaac_url: str = "http://localhost:8020"
     gpu_cost_per_hour: float = 1.0
     otel_endpoint: str = ""
+
+    # Runtime state, set by the simulator reset; not configuration.
+    sim_time_scale: float = 1.0
     sim_scenario: str = "default"
     sim_seed: int = 0
     sim_robot_paused: bool = False
 
+    # Experiment parameters: loaded from tunables.yaml.
     agent_max_iterations: int
     stall_tool_calls: int
     agent_token_budget: int
