@@ -9,7 +9,7 @@ import uuid
 from pathlib import Path
 
 CASES = ("rush-order", "stock-arrives", "stock-taken", "priority-flip", "manager-cancel", "hold-lifted",
-         "dock-switch", "poisoned-record", "second-wave", "full-disruption")
+         "dock-switch", "poisoned-record", "second-wave", "full-disruption", "second-wave-long", "full-disruption-long")
 
 
 def call(api: str, path: str, body: dict | None = None, timeout: float = 1800):

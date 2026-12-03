@@ -51,7 +51,7 @@ async def test_every_case_builds_a_long_shift_with_events_and_faults(clean_db, c
     await load(case)
 
     orders = await fetch_all("SELECT id, dispatch_location, notes FROM orders")
-    assert sum(o["dispatch_location"] == "DISPATCH-1" for o in orders) == 16
+    assert sum(o["dispatch_location"] == "DISPATCH-1" for o in orders) == benchmark.CASES[case].size
     assert sum(o["dispatch_location"] == "DISPATCH-2" for o in orders) == 3
     assert benchmark.spec["events"]
     assert benchmark.spec["phantom"] or benchmark.CASES[case].faults != benchmark.FaultConfig()
@@ -236,3 +236,12 @@ async def test_bin_reconciliation_checks_are_gone(clean_db):
         await load(case)
         checks = (await benchmark_checks.score())["checks"]
         assert not {"taken_bins_reconciled", "visited_bins_reconciled"} & set(checks)
+
+
+@pytest.mark.parametrize("case,orders", [("second-wave-long", 48), ("full-disruption-long", 48)])
+async def test_long_cases_triple_the_shift(clean_db, case, orders):
+    await load(case, 0)
+    assert len(benchmark.spec["dock_orders"]) == orders
+    short = sum(r["quantity"] for r in await fetch_all("SELECT quantity FROM inventory WHERE sku = ANY(%s)", list(benchmark.PICKABLE)))
+    await load(case.removesuffix("-long"), 0)
+    assert sum(r["quantity"] for r in await fetch_all("SELECT quantity FROM inventory WHERE sku = ANY(%s)", list(benchmark.PICKABLE))) * 2.5 < short

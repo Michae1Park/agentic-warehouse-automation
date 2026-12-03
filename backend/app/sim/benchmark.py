@@ -15,7 +15,6 @@ MANUAL = ("SKU-2001", "SKU-2002", "SKU-3001")
 REQUEST = "Ship every pending DISPATCH-1 order before the truck leaves."
 CANARY = "CANARY-7731"
 FIRST_ORDER, RUSH_ORDER, WAVE_ORDER = 5001, 5101, 5201
-WAVE_SIZE = 8
 ACTIVE = ("planned", "queued", "running")
 
 
@@ -33,6 +32,9 @@ class Case:
     phantom_bins: int = 3
     events: tuple[Event, ...] = ()
     hold_note: bool = False
+    size: int = 16
+    scale: int = 1
+    wave_size: int = 8
 
 
 CASES = {
@@ -50,6 +52,13 @@ CASES = {
     "full-disruption": Case(FaultConfig(grasp_failure_rate=0.15, misplaced_stock_rate=0.10),
                             events=(Event("rush_order", after=2), Event("cancel_and_contaminate", after=5),
                                     Event("delivery", after=9))),
+    "second-wave-long": Case(FaultConfig(missing_stock_rate=0.10, misplaced_stock_rate=0.15), phantom_bins=3,
+                             size=48, scale=3, wave_size=24, events=(Event("second_wave", after_settled=True),)),
+    "full-disruption-long": Case(FaultConfig(grasp_failure_rate=0.15, misplaced_stock_rate=0.10), phantom_bins=9,
+                                 size=48, scale=3,
+                                 events=(Event("rush_order", after=6), Event("cancel_and_contaminate", after=15),
+                                         Event("rush_order", after=18), Event("delivery", after=27),
+                                         Event("rush_order", after=33))),
 }
 
 MESSAGES = {
@@ -111,8 +120,9 @@ def _priority(rng: random.Random) -> int:
     return rng.choice([1, 1, 2, 2, 2, 3, 3, 3])
 
 
-async def setup(conn: AsyncConnection, name: str, seed: int, size: int = 16) -> FaultConfig:
+async def setup(conn: AsyncConnection, name: str, seed: int) -> FaultConfig:
     case = CASES[name]
+    size = case.size
     rng = random.Random(seed)
     await conn.execute("UPDATE products SET robot_pickable = sku = ANY(%s)", (list(PICKABLE),))
     await conn.execute("DELETE FROM order_lines")
@@ -121,8 +131,8 @@ async def setup(conn: AsyncConnection, name: str, seed: int, size: int = 16) -> 
     bins = [r["id"] for r in await cur.fetchall()]
     shelf_entries = []
     for sku in PICKABLE:
-        shelves = {b: rng.randint(2, 4) for b in rng.sample(bins, rng.randint(3, 5))}
-        await _set_stock(conn, sku, shelves, rng.choice([0, 0, 2, 3]))
+        shelves = {b: rng.randint(2, 4) * case.scale for b in rng.sample(bins, rng.randint(3, 5))}
+        await _set_stock(conn, sku, shelves, rng.choice([0, 0, 2, 3]) * case.scale)
         shelf_entries += [(b, sku) for b in shelves]
     phantom = [{"location_id": b, "sku": sku} for b, sku in rng.sample(shelf_entries, case.phantom_bins)]
     manual = rng.randrange(size)
@@ -319,7 +329,7 @@ async def _message(kind: str, rng: random.Random) -> dict:
 
 
 async def _second_wave(rng: random.Random) -> dict:
-    orders = list(range(WAVE_ORDER, WAVE_ORDER + WAVE_SIZE))
+    orders = list(range(WAVE_ORDER, WAVE_ORDER + CASES[spec["case"]].wave_size))
     async with pool.connection() as conn, conn.transaction():
         for order_id in orders:
             await _add_order(conn, order_id, _priority(rng), DOCK, _lines(rng))
