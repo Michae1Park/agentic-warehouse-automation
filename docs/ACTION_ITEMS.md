@@ -58,7 +58,7 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
   - Run 2 hold-lifted/full-disruption B9: a failed task's picked units stayed in the tote and no tool could return them → the executor now returns them and reopens the order
   - Clean run 2 rush-order: two agent runs ran concurrently in one conversation (event runs 2–3 during run 1, never closed); root cause unknown, not seen in earlier runs → cancelled runs now close, runner falls back to the final answer, results record `interleaved_runs`, backend logs a stack trace on overlap
 - [x] Root-cause the concurrent agent runs: an old backend kept executing tasks and starting agent runs during its graceful shutdown after SIGTERM (its executor shared the DB). Fix: Postgres advisory lock allows one executor per database; `scripts/eval_backend.sh` waits for the old process to exit. Single-process agent-loop stress (`test_loop_stress.py`) shows no overlap
-- [ ] 2026-12-02 user: finish hardening, freeze v1, then run the seed-0 eval without asking
+- [x] 2026-12-02 user: finish hardening, freeze v1, then run the seed-0 eval without asking
 - [x] Regression tests for every software/benchmark bug found in the seed-0 audit (2026-12-02): 15 tests, each fails on the old code
 - [x] Harden the sim environment before the full LLM eval (stress gate passed; frozen as tag `benchmark-v1`; reference policy and trace replay deferred until after the first frozen run) (2026-12-02, user decision): (1) LLM-free random-agent stress test with invariants after every step, (2) scripted reference policy as a case smoke test, (3) replay recorded LLM traces, (4) freeze env + checks as v1; later changes only for a broken invariant or reproduced bug
   - Stress test `backend/tests/test_stress.py` (`STRESS=1`): random valid tool calls on every case with the robot running; after each step checks reservations, conservation, tote units, open tasks vs order status; at the end queue liveness. Found: failed task leaked the reservations of its unvisited picks (old bug), `report_exception` crashed on an unknown order. 5 seeds × 150 steps: 50/50 pass
@@ -69,7 +69,12 @@ Spec in `docs/benchmark.md`, tools in `docs/agent_tools.md` (Tools v3). `plan_sh
 - [x] Long cases (`second-wave-long`, `full-disruption-long`, tag `benchmark-v1.1`): 0/2; B1 amplified (33/56 flagged), B6 once; no compaction triggered (event-driven runs stay short); tool-call limit raised 40 → 200
 - [x] Refactor: experiment parameters in `backend/tunables.yaml` (one file, grouped), variant files via `--tunables`, effective values saved per run, H1–H5 on/off switches added, tote-return attempts made tunable, reset no longer overwrites tunables with hardcoded defaults. Defaults unchanged, so `benchmark-v1.1` results stay valid
 - [ ] Agent: revisit flagged orders when stock is freed or found (long-case finding)
-- [ ] Next: agent fix for freeing stock held by queued lower-priority orders, then rerun seed 0 (results in `eval/results/benchmark`; run 1 moved to `eval/results/benchmark_run1`)
+- [ ] **Next: root-cause B1 (priority) failures**, then fix the agent and rerun seed 0. Handoff:
+  - Evidence: `eval/results/benchmark_run2/runs/<case>-0.json` (row has `b1_violations`, `tasks`; `messages` is the full trace) and `eval/results/benchmark_long_v1.1/runs/`
+  - Pattern: an early pick finds an empty bin → task pauses → `fulfill_orders`/`close_shift` say "no free stock covers it" because queued lower-priority orders reserve the stock → agent flags the order (`report_exception`) instead of requeuing those holders; flagged orders are never revisited
+  - Examples: `poisoned-record` 5008 ("2 free vs 3 needed", 9 reserved by queued lower-priority tasks), `priority-flip` urgent 5010, `second-wave-long` 5001 (33/56 flagged)
+  - Scorer: `_priority_violations` in `backend/app/sim/benchmark_checks.py` (an order is a violation if it is not completed but the final supply, ranked by priority, covered it)
+  - Open question: is the tool message "no free stock covers it" misleading (it ignores stock reserved by lower-priority queued orders)? Decide whether that is a tool-information gap or a pure agent-reasoning gap before changing anything
 - [ ] 7. Run the agent × 10 cases × 10 seeds; results → `docs/evaluation.md`
 - [ ] 8. Iterate on the agent where it fails; anything still failing → Limitations
 
