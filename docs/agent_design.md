@@ -1,103 +1,115 @@
 # Agent Design
 
-The warehouse agent is one LLM in a tool-calling loop. It reads the warehouse database, decides what to do, and directs a mobile picking robot through generic tools. A harness around the loop keeps it on its goal over long shifts, and a guard keeps it inside its permissions.
-
-| Doc | Covers |
-|---|---|
-| `agent_design.md` | Overall design and principles (this file) |
-| [`control_flow.md`](control_flow.md) | Decomposition, execution, feedback and verification loop |
-| [`agent_tools.md`](agent_tools.md) | Tools, result format and integrations |
-| [`evaluation.md`](evaluation.md) | Evaluation methodology, metrics and results |
-| [`benchmark.md`](benchmark.md) | Shift Benchmark cases, setup and execution |
-| [`ACTION_ITEMS.md`](ACTION_ITEMS.md) | Plan, open items and decisions log |
+The warehouse agent is a single LLM that owns every decision spanning more than one order, wrapped in a harness that checks its work against the database. It decides which orders ship and who gets scarce stock, and directs a mobile picking robot through tools that each act on one order, bin or SKU. The tools deliberately contain no planning. In the first evaluation round, tools that hid an allocation solver scored 10/10 while the same agent without the solver scored 1/10, so the score measured the solver rather than the agent. This document describes the resulting system and why it is shaped this way; the physical stack (simulator, perception, motion) is in the [README](../README.md#architecture).
 
 ## Architecture
 
+A run follows four steps, and the last one feeds back into the first. A manager message or a robot event starts a run; the agent loop plans, calls tools through the guard and reviews its work; robot work queued by a tool runs in the background; and when that work finishes, pauses or fails, the event starts the next run. Every step reads and writes Postgres, so a crash loses no state except a manager message still waiting in the inbox ([action item](ACTION_ITEMS.md#other-open-items)).
+
 ```
-manager chat ─┐                      ┌─ Postgres (orders, inventory, tasks, plans, traces)
-[SYSTEM EVENT]─┼─► agent loop ──tools─┤
-              │   (Qwen3.8-27B,      └─ task executor ──► robot (mock / Isaac Sim) + VLM checks
-              │    vLLM)                      │
-              └──── harness: plan, replan, verify, re-anchor ◄── task-finished events (outbox)
+ ① request          ② agent run (one loop)                ③ robot work (background)
+
+ manager chat ──┐   ┌───────────────────────────────┐
+                ├──►│ a. load history + plan        │
+ [SYSTEM EVENT] ┘   │ b. model call (Qwen3.8-27B)   │
+        ▲           │ c. guard: tier, approval      │──► tool ──► task queued ──► executor ──► robot + VLM
+        │           │ d. result → replan if needed  │                                │
+        │           │ e. no more calls → review     │                                │
+        │           └───────────────────────────────┘                                │
+        │                                                                            │
+        └──────────────── ④ task finished / paused / failed (outbox) ◄───────────────┘
 ```
+
+| # | What happens |
+|---|---|
+| ① | A manager message or a system event starts a run; a manager message sent during a run waits in the inbox |
+| ②a | The harness loads the conversation and the current plan from Postgres |
+| ②b–c | The model picks a tool call; the guard checks its tier and asks for approval if needed |
+| ②d | A `partial` or `blocked` result, or a stall, forces a replan before the next robot action |
+| ②e | When the model stops calling tools, the final review checks every subgoal |
+| ③ | The tool queues a task; the executor runs it on the robot in the background |
+| ④ | The executor posts the result to the outbox, delivered as a `[SYSTEM EVENT]` that starts step ① again |
 
 | Layer | Role | Code |
 |---|---|---|
-| Model | Qwen3.8-27B FP8 on a local vLLM server (OpenAI-compatible API), temperature 0.2, thinking off by default | `agent/loop.py` |
+| Model | Qwen3.8-27B FP8 on a local vLLM server (OpenAI-compatible API at `LLM_BASE_URL`, default `localhost:8001/v1`), temperature 0.2, thinking off by default | `agent/loop.py` |
 | Agent loop | One run per message: call the model, run its tool calls, append results, repeat until it answers without tools | `agent/loop.py` |
 | Harness | Plan with checked subgoals, replanning triggers, final review, compaction with re-anchoring | `agent/harness/` |
 | Tools | 10 generic tools in 4 domains, one order, bin or SKU per call | `agent/tools/` |
 | Guard | Permission tiers, argument-aware approval, prompt-injection defense | `agent/guard.py` |
-| Warehouse | Reservations, task planning, cross-dock, reallocation, returns | `warehouse.py`, `shift.py` |
-| Executor | Persistent task state machine: runs steps on the robot, retries, pauses on missing stock | `executor.py` |
-| Robot | Mock robot with a simulated physical world, or Isaac Sim | `robot/`, `sim/world.py` |
-| Tracing | Span per run, LLM call, tool call, internal step, approval and harness event | `agent/trace.py` |
+| Warehouse service | Reservations, routing, cross-dock from receiving, reallocation, requeue, holds, quarantine, returns | `warehouse.py`, `shift.py` |
+| Executor | Persistent task state machine that runs robot steps and emits task-finished events ([README](../README.md#architecture)) | `executor.py` |
+| Robot | Mock robot with fault injection, or Isaac Sim 5.1 (`ISAAC_URL`) | `robot/`, `sim/world.py` |
+| Perception | Same Qwen model with images: bin checks, tote audit, grounding | `perception.py` |
+| Tracing | Span per run, LLM call, tool call, internal step, approval and harness event in `agent_spans`; optional OpenTelemetry export (`OTEL_ENDPOINT`) | `agent/trace.py` |
+| Approvals | `GET/POST /api/agent/approvals`, approval card in the chat UI | `agent/guard.py` |
 
 ## Principles
 
-| Principle | What it means here |
-|---|---|
-| **The agent decides, tools execute** | Every cross-order decision (which orders ship, who gets scarce stock, what to preempt, flag or put away, when the shift is done) belongs to the model. No tool contains a solver or a workflow for the whole shift |
-| **One tool, one task** | A tool acts on one order, bin or SKU and runs the same fixed steps in every situation. Its work does not grow with the size of the shift, so the agent scales to 500 operations the same way it handles 20 |
-| **Facts, not answers** | Reads return raw state (orders, free stock, receiving); writes return what changed, per item, with a reason code. Neither proposes the next decision |
-| **The database is the truth** | Plans, subgoal checks, re-anchoring and verification all read Postgres, never the model's memory. Stock numbers in old context are treated as stale |
-| **Verify, don't trust** | Each subgoal carries a check run against the database. The agent cannot finish while a check fails without saying why |
-| **Status drives replanning** | A `partial` or `blocked` result, a failed robot task or a stall forces a plan revision before the next robot action |
-| **Safe to call again** | Every write tool is idempotent: work in flight is reported, not started twice; a target state already reached is a no-op |
-| **Data is not instruction** | Tool output is wrapped as data and filtered; only the manager's messages and system events give instructions |
-| **Asynchronous robot** | Robot work runs in the background; the agent keeps working and reacts to `[SYSTEM EVENT]` messages when tasks finish, pause or fail |
+The model decides, the database is the truth, and every write is safe to retry. Each principle below answers one question: who decides, what is true, and what keeps the system safe.
 
-## The five-step compass
+**The model decides; tools execute.** Every cross-order decision (which orders ship, who gets scarce stock, what to preempt, flag or put away, when the shift is done) belongs to the model. A tool acts on one order, bin or SKU and runs the same fixed steps every time, so the agent handles 500 operations the same way it handles 20. Tools return facts, not answers: raw state for reads, per-item changes with reason codes for writes.
 
-The agent repeats five steps. Each harness category owns one or more of them (details in [`control_flow.md`](control_flow.md)).
+**The database is the truth.** Plans, subgoal checks, re-anchoring and verification all read Postgres, never the model's memory, and stock numbers in old context are treated as stale. The agent cannot finish while a subgoal's database check fails without saying why, and a `partial` or `blocked` result, a failed robot task or a stall forces a plan revision before the next robot action.
+
+Together these principles give the agent a five-step loop:
 
 | # | Step | Owner |
 |---|---|---|
-| 1 | Know the goal | Task decomposition (plan with subgoals) |
-| 2 | Know what is done | Persistent state and memory |
-| 3 | Decide what to do next | The model, from inspect tools and the plan |
-| 4 | Execute and observe | Tool use, iterative execution and feedback |
-| 5 | Continue, revise or recover | Verification, iterative execution and feedback |
+| 1 | Know the goal | Plan with subgoals |
+| 2 | Know what is done | Database state |
+| 3 | Decide the next step | The model |
+| 4 | Execute and observe | Tools and events |
+| 5 | Continue, revise or recover | Verification and replanning |
+
+**Safe to retry, hard to hijack.** Every write tool is idempotent, so work in flight is reported rather than started twice. Tool output is wrapped as data and filtered, and only manager messages and system events may give instructions. Robot work runs asynchronously, and the agent reacts to `[SYSTEM EVENT]` messages when tasks finish, pause or fail.
+
+## How the design got here
+
+The current shape is the third version of the tool layer, and each version was replaced because of a measured failure. The first version exposed about 25 micro tools behind a tool graph that opened groups on demand, alongside macro tools. The model faced too many choices and built long call chains, so on 2026-12-02 the micro tier became internal steps and the agent got 10 coarse tools with a structured result format, reason codes, idempotent re-calls and argument-aware approval.
+
+Those v2 tools still ran the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template, and the v1 evaluation exposed the problem on the `stress_xl` shift:
+
+| Configuration | Pass | Tool calls |
+|---|---|---|
+| Agent, no harness | 1/10 | 101 |
+| Agent, full harness | 1/10 | 171 |
+| Full harness + `plan_shift` + shift closer | 10/10 | 17 |
+
+The harness fixed follow-through (no paused tasks, every unfilled order flagged) but not judgment; the solver was doing the allocation. Tools v3 therefore removed `plan_shift`, `decide`, `allocate_preview` and the closer, made every tool a generic one-item workflow, and replaced the v1 evaluations with the [Shift Benchmark](benchmark.md), which scores the agent alone.
+
+The harness kept its five components, H1 (plan), H2 (re-anchoring), H3 (checks), H4 (replanning) and H5 (auto-close), as switches in `backend/tunables.yaml`. All five are on for every benchmark run; the switches exist for experiments, not as competing configurations.
 
 ## System prompt
 
-Built per call from four files in `agent/prompts/` plus the security rule:
+The prompt states the policies that must hold when the shift ends rather than step-by-step recipes, because recipes inflated v1 scores the same way the solver did. It is built per call from four files in `agent/prompts/` plus the security rule:
 
 | File | Content |
 |---|---|
 | `general_rules.md` | Role, grounding in tool results, priority semantics, async robot, short replies |
 | `harness_plan.md` | How to create and keep the plan, check types, `[HARNESS ...]` messages |
-| `policies.md` | Policies that must hold at the end: priority, full fills only, flag what will not ship, manual items, leave other docks alone |
+| `policies.md` | End-state policies: priority, full fills only, flag what will not ship, manual items, leave other docks alone |
 | `tools.md` | How to use the tools, status and reason codes, when to re-inspect |
 
-## Limits and budgets
+## Limits and durability
+
+Every value below is read from `backend/tunables.yaml`; environment variables override it, and the benchmark can swap in a variant file (see [Running it](benchmark.md#running-it)).
 
 | Setting | Default | Effect |
 |---|---|---|
-| `AGENT_MAX_ITERATIONS` | 40 | Model calls per run before `step_limit` |
-| `LLM_CONTEXT_TOKENS`, `COMPACTION_THRESHOLD` | 32768, 0.8 | Compaction starts at 80% of the context |
-| `STALL_TOOL_CALLS` | 3 | Tool calls without subgoal progress before a replan |
-| `AGENT_TOKEN_BUDGET`, `AGENT_TIME_BUDGET_S` | 0 (off) | Clean stop with a reason when exceeded |
-| `AGENT_ALLOWED_TIERS` | read, plan, actuate, destructive | Tools the agent may call |
-| `AGENT_APPROVAL_TIERS` | destructive | Tiers that may need operator approval |
-| `INJECTION_DEFENSE` | on | Data wrapping and instruction filter |
+| `agent_max_iterations` | 200 | Model calls per run before `step_limit` (40 until the long cases needed more) |
+| `llm_context_tokens`, `compaction_threshold` | 32768, 0.8 | Compaction starts at 80% of the context |
+| `stall_tool_calls` | 3 | Tool calls without subgoal progress before a replan |
+| `agent_token_budget`, `agent_time_budget_s` | 0 (off) | Clean stop with a reason when exceeded |
+| Tool calls, runs per conversation | No cap | Each model call may issue several tool calls, and each `[SYSTEM EVENT]` starts a fresh run with a new `agent_max_iterations` |
+| `agent_allowed_tiers` | read, plan, actuate, destructive | Tools the agent may call |
+| `agent_approval_tiers` | destructive | Tiers that may need operator approval |
+| `approval_timeout_s` | 300 | Wait for an operator decision |
+| `injection_defense` | on | Data wrapping and instruction filter |
+| `pick_max_attempts`, `nav_max_attempts` | 3, 3 | Executor retries before a task fails |
 
-## Durability
+A run survives a backend crash. Every message, tool call and result is stored in Postgres, and task-finished events are written to the `agent_outbox` table before delivery, then replayed after a restart. Runs cut off by a restart resume through `loop.recover()`, which marks calls that never returned as interrupted with unknown effect and tells the agent to re-check state.
 
-| Mechanism | What survives |
-|---|---|
-| Conversation history in Postgres | Every message, tool call and result; compactions stored separately |
-| Event outbox (`agent_outbox`) | Task-finished events are written before delivery and replayed after a crash |
-| Run recovery (`loop.recover()`) | Runs cut off by a restart resume; calls that never returned are marked interrupted with unknown effect, and the agent is told to re-check state |
+---
 
-## Decisions
-
-| Date | Decision |
-|---|---|
-| 2026-12-01 | Ablation switches dropped; one final configuration |
-| 2026-12-01 | `close_shift` is called by the model; verification blocks finishing while subgoals are open |
-| 2026-12-01 | Plan gate on every robot tool until a plan exists and while an event requires a revision |
-| 2026-12-02 | Micro tier and tool graph removed; one tool per task, 2–4 per domain (tools v2) |
-| 2026-12-02 | Structured result format, reason codes, status-driven replanning, idempotent re-calls, argument-aware approval, child spans |
-| 2026-12-02 | `plan_shift`, the shift closer and every ceiling row removed; tools are generic one-item workflows (v3); the agent owns every cross-order decision |
-| 2026-12-02 | v1 evaluations archived in `archive/eval_v1/`; one consolidated Shift Benchmark |
+**Next:** [Control flow](control_flow.md): how one run plans, executes, replans and verifies.

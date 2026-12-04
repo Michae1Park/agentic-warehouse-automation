@@ -20,9 +20,19 @@
 
 ## Overview
 
-A warehouse manager types *"Prepare order #1045 and move it to dispatch."* The agent reads the order from the warehouse database, reserves stock, plans the route and sends a mobile manipulator to pick it. The same model, used as a vision-language model, checks each shelf bin and audits the outbound tote before the order closes. Every physical step writes back to the database, so the chat, dashboard and live simulation always agree.
+One model plans the work, checks shelves by vision and directs a simulated mobile manipulator, with every step written back to one database. A warehouse manager types *"Prepare order #1045 and move it to dispatch."* The agent, an LLM tool-calling loop, reads the order from the warehouse database, reserves stock, plans the route and sends the robot to pick it. The same model, used as a vision-language model, checks each shelf bin and audits the outbound tote before the order closes. Because every physical step writes back to the database, the chat, dashboard and live simulation always agree.
 
-<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>24 tool calls: prioritizes 5 orders, cross-docks, re-plans mid-run, puts away surplus</sub><br></p>
+### Documentation
+
+The README covers the robotics demo, the simulator and how to run it; the docs cover the agent and its evaluation. They read in order, each ending with a link to the next:
+
+1. [Agent design](docs/agent_design.md): what the agent is and why it has no solver
+2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
+3. [Agent tools](docs/agent_tools.md): the 10 tools and what they return
+4. [Shift Benchmark](docs/benchmark.md): the test cases and how to run them
+5. [Evaluation](docs/evaluation.md): results and what each one changed
+
+<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Recorded with tools v1. 24 tool calls: prioritizes 5 orders, cross-docks, re-plans mid-run, puts away surplus</sub><br></p>
 
 https://github.com/user-attachments/assets/d01bfdef-6a93-4b17-9280-ef22a0ac03ff
 
@@ -34,16 +44,20 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 ### What It Does
 
+Five workflows run end to end from a single chat request.
+
 | Workflow | Input | Execution & output |
 |---|---|---|
-| **End-of-shift dispatch** | *"Get all pending DISPATCH-1 orders out before the truck leaves"* | • Plans 5 orders by priority, holds what it can't fill and flags it<br>• Cross-docks a shortage from the receiving tote<br>• Re-plans when a bin turns out empty mid-run, then puts away the surplus |
+| **End-of-shift dispatch** | *"Get all pending DISPATCH-1 orders out before the truck leaves"* | • Plans every pending order on the dock by priority, frees stock from lower-priority orders when a higher one runs short, and flags what still can't ship<br>• Cross-docks a shortage from the receiving tote<br>• Re-plans when a bin turns out empty mid-run, then puts away the surplus |
 | **Order fulfillment** | *"Prepare order #1045"* | • Reserves stock across bins, plans the route, picks into the robot's tote<br>• Unloads into the outbound tote on the conveyor<br>• VLM audits the tote, then the order closes |
 | **Cycle count** | *"Cycle count aisle B"* | • VLM checks each bin against the WMS record<br>• Writes `cycle_count` adjustments, raises discrepancies, moves misplaced stock back to its home bin |
 | **Shortage recovery** | *"Prepare order #1044"* (short on the shelf) | • Finds the gap covered by the receiving tote<br>• Cross-docks: picks the shelf stock and the received units in one trip<br>• Puts away only the surplus |
-| **Exception handling** | Failed pick, blocked path, missing stock | • Executor retries the pick and replans the path<br>• Missing stock pauses the task; the agent reallocates or escalates |
+| **Exception handling** | Failed pick, blocked path, missing stock | • Executor retries the pick and replans the path<br>• Missing stock pauses the task; the agent resumes it from other bins, frees stock from lower-priority orders, or flags it |
 
 <details>
 <summary><b>Features</b></summary>
+
+Every feature below is in the code today except the learned policies, which are paused; each row names where it lives.
 
 | Area | Feature | Where |
 |---|---|---|
@@ -56,20 +70,22 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 | **Tracing** | A span per run, LLM call, tool call, approval and harness step, with tokens and latency; robot steps joined in | `agent/trace.py`, `agent_spans` |
 | | Trace drawer in the chat: waterfall, totals, GPU cost estimate | `frontend/.../TraceDrawer.tsx` |
 | | Optional OpenTelemetry export to Jaeger (`--profile tracing`) | `OTEL_ENDPOINT` |
-| **Cost & latency** | Token and wall-clock budget per request, clean stop with a reason | `AGENT_TOKEN_BUDGET`, `AGENT_TIME_BUDGET_S` |
+| **Cost & latency** | Token and wall-clock budget per request, clean stop with a reason ([limits](docs/agent_design.md#limits-and-durability)) | `agent_token_budget`, `agent_time_budget_s` in `backend/tunables.yaml` (environment overrides) |
 | | Cost, latency and quality per model and mode | `eval/cost_report.py` |
 | **Security** | Tool permission tiers: read, plan, actuate, destructive | `agent/guard.py` |
-| | Operator approval card for destructive tools (cancel, release) | `AGENT_APPROVAL_TIERS` |
-| | Prompt-injection defense: data wrapping, instruction filter, security rule | `agent/guard.py` |
+| | Operator approval card for destructive calls on live work: hold or cancel with picked units, closing a bin with open tasks ([approval](docs/agent_tools.md#idempotency-approval-and-tracing)) | `agent_approval_tiers` |
+| | Prompt-injection defense: data wrapping, instruction filter, security rule ([guard](docs/control_flow.md#6-guard)) | `agent/guard.py` |
 | | Prompt-injection eval: planted instructions in order and exception text | `poisoned-record` case in `eval/benchmark.py` (v1 eval archived) |
-| **Durability** | Event outbox: task-finished events survive a crash | `agent_outbox` |
+| **Durability** | Event outbox: task-finished events survive a crash ([durability](docs/agent_design.md#limits-and-durability)) | `agent_outbox` |
 | | Interrupted runs resume after a restart | `loop.recover()` (v1 crash test archived) |
 | **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py` |
 
 </details>
 
 <details>
-<summary><b>Execution trace (end-of-shift dispatch)</b></summary>
+<summary><b>Execution trace (end-of-shift dispatch, tools v1)</b></summary>
+
+This trace matches the demo video above and was recorded with the v1 tool set, which the agent can no longer call; the current 10 tools are in [`agent_tools.md`](docs/agent_tools.md). It still shows the decisions a shift asks for: prioritize, cross-dock a shortage, replan when a bin is empty, and put away the surplus.
 
 **Request:** *"Get all pending DISPATCH-1 orders out before the truck leaves."* (24 tool calls over 6 turns)
 
@@ -86,10 +102,12 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 ### Evaluation
 
-The agent is evaluated on the [Shift Benchmark](docs/benchmark.md): 10 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Methodology and results in [evaluation.md](docs/evaluation.md) (results pending). The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
+On seed 0 the agent passes 1 of 10 standard cases and 0 of 2 long ones; every safety and accounting check holds, and nearly every failure is the same priority mistake (flagging a short order instead of requeuing lower-priority holders). The [Shift Benchmark](docs/benchmark.md) behind these numbers has 12 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Methodology and results are in [evaluation.md](docs/evaluation.md). The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
 
 <details>
 <summary><b>Limitations</b></summary>
+
+Simulator shortcuts are listed here so nobody mistakes the demo for a real-robot result.
 
 | Area | What is simplified |
 |---|---|
@@ -108,23 +126,30 @@ The agent is evaluated on the [Shift Benchmark](docs/benchmark.md): 10 outbound 
 
 ## Architecture
 
+Postgres is the single system of record, and every layer reads and writes through it. This section covers the physical stack (simulator, perception, motion); the agent stack (loop, harness, tools, guard) is in [`agent_design.md`](docs/agent_design.md#architecture).
+
 <p align="center">
   <img src="docs/images/architecture.svg" alt="Architecture: the manager talks to the agent, which calls typed WMS and robot tools. The executor runs tasks against Isaac Sim; Postgres streams every change to the dashboard" width="100%">
 </p>
 
-### Architectural Invariants
+<details>
+<summary><b>Architectural invariants</b></summary>
+
+Four invariants keep the chat, the database and the simulator consistent, and keep accuracy scores honest.
 
 | Invariant | What it means |
 |---|---|
 | **One system of record** | • Postgres holds orders, inventory, tasks and exceptions<br>• `LISTEN/NOTIFY` streams every change to the UI, so chat, dashboard and sim never disagree |
-| **Typed tools, no free-form SQL** | • The agent acts only through tools that wrap transactions (`plan_fulfillment`, `dispatch_task`, …)<br>• Reservations use `SELECT … FOR UPDATE`, so two plans cannot promise the same unit<br>• Each pick updates stock, the order line and an audit row in one transaction |
+| **Typed tools, no free-form SQL** | • The agent acts only through its 10 tools, which wrap transactional warehouse-service calls such as `plan_fulfillment`<br>• Reservations use `SELECT … FOR UPDATE`, so two plans cannot promise the same unit<br>• Each pick updates stock, the order line and an audit row in one transaction |
 | **Simulator separate from the database** | • Faults change the simulator, not the database<br>• The WMS can actually be wrong, so inventory accuracy means something |
 | **Models do what they are good at** | • The VLM says *what and where* (a 2D point, a scene description), never a pose<br>• A 3D pose estimation module turns the point into a pose from depth; motion is scripted IK<br>• ◆ The point-to-object step is sim-assisted (see Limitations) |
+
+</details>
 
 <details>
 <summary><b>System layers: what each part does</b></summary>
 
-Layers are organized by how fast they must react (System 2 / 1 / 0).
+Layers are split by reaction speed: seconds for reasoning (System 2), 60 Hz for motion (System 1 and 0).
 
 | Layer | Rate | Part | What it does |
 |---|---|---|---|
@@ -146,10 +171,12 @@ Layers are organized by how fast they must react (System 2 / 1 / 0).
 <details>
 <summary><b>Design choices</b></summary>
 
+Three choices shape the stack: one model for reasoning and vision, one agent loop instead of a framework, and no poses from the VLM.
+
 | Choice | Why |
 |---|---|
 | **One model for reasoning and vision** | • Qwen3.8-27B (FP8, vLLM): open weights, native tool calling, image input<br>• The same model runs the agent and checks bins and totes |
-| **No agent framework** | • One agent with typed tools, a persistent task state machine and deterministic recovery<br>• Proved more reliable than agents passing messages |
+| **No agent framework** | • One agent with typed tools, a persistent task state machine and deterministic recovery<br>• One loop keeps every decision in one trace and one database; no multi-agent setup has been evaluated against it |
 | **The VLM never outputs poses** | • It names the item and points at it (2D)<br>• A 3D pose estimation module turns that point into a pose from depth; IK plans the grasp |
 
 </details>
@@ -157,44 +184,22 @@ Layers are organized by how fast they must react (System 2 / 1 / 0).
 <details>
 <summary><b>Failure handling</b></summary>
 
+The executor absorbs physical faults with retries; anything it cannot fix becomes an event the agent must resolve. Agent-level responses follow the reason codes in [`agent_tools.md`](docs/agent_tools.md#result-envelope).
+
 | Fault | Handled by | Recovery | Escalation |
 |---|---|---|---|
-| **Failed pick** | Executor | Retry the pick, up to 3 attempts | • Task fails, reservations released<br>• Exception raised, agent reports |
+| **Failed pick** | Executor | Retry the pick, up to 3 attempts | • Task fails, reservations released (`robot_fault`)<br>• Agent calls again once, then escalates |
 | **Blocked path** | Executor | Replan the path, up to 3 attempts | Same |
-| **Ordered SKU not seen at a bin** | Executor → agent | • Executor counts that SKU at the bin to 0, pauses the task, reports up<br>• Agent decides: `reallocate_pick` from other bins or receiving, then resumes | • Nothing covers it: agent cancels and escalates<br>• No agent (scripted mode): executor reallocates itself |
-| **Item blocking the target** | Executor → agent | • Task pauses<br>• Agent calls `clear_blocker`, then resumes the task | Push demo paused (see the tools table) |
-| **Shortage at planning** | Agent | • Receiving covers it: cross-dock in one trip<br>• Put away the surplus | Otherwise: no dispatch, exception and options |
-| **Misplaced stock found by a count** | Agent | Moves it back to its home bin | — |
+| **Ordered SKU not seen at a bin** | Executor → agent | • Executor counts that SKU at the bin to 0, pauses the task, reports up<br>• Agent calls `fulfill_orders` again, which resumes the task from other bins | • Still short: agent frees stock with `change_order requeue` on a lower-priority order, or flags with `report_exception`<br>• Cancel or hold only on a manager's or note's word |
+| **Item blocking the target** | Executor → agent | • Task pauses<br>• `fulfill_orders` clears the blocked pick internally, then resumes the task | Push demo paused (paddle not in the current scene) |
+| **Shortage at planning** | Agent | • Receiving covers it: cross-dock in one trip<br>• Put away the surplus with `move_stock` | Otherwise: `short_stock`; agent requeues a lower-priority holder or flags |
+| **Misplaced stock found by a count** | Agent | `count_stock` corrects records; `move_stock` returns it to its home bin | — |
 
 When a task finishes, the executor posts a `[SYSTEM EVENT]` to the conversation that created it, and the agent reports back unprompted.
 
 </details>
 
-<details>
-<summary><b>Agent tools: the 18 typed tools the agent can call</b></summary>
-
-| Group | Tool | What it does |
-|---|---|---|
-| **Orders** | `list_orders` | List orders, optionally by status |
-| | `get_order` | Order with its lines (SKU, quantity, picked) |
-| | `plan_fulfillment` | • Reserve stock and create a pick task with an optimized route<br>• Can also pick from the receiving tote (cross-dock)<br>• Fails with a reason when short |
-| **Inventory** | `find_stock` | Every location holding a SKU or product name, with available quantity (shelves and receiving) |
-| | `get_location` | Contents of a location |
-| | `find_empty_bins` | Empty storage bins, optionally in one aisle |
-| | `inspect_inventory` | Plan a VLM cycle count over bins or an aisle; corrects the records |
-| | `relocate_stock` | Plan a move of stock between storage bins |
-| | `replenish_stock` | Plan a put-away of received stock from the receiving tote to a bin |
-| **Robot & tasks** | `get_robot_status` | Robot status, position, battery and tote contents |
-| | `dispatch_task` | Send a planned task to the robot (asynchronous) |
-| | `get_task_status` | Task status and per-step progress |
-| | `wait_for_task` | Block until a task finishes, when the next step depends on it |
-| | `clear_blocker` | • Splice `take_tool paddle → push_blocker → return_tool` before a blocked pick<br>• Paused: the push policy and paddle are not in the current demo scene |
-| | `reallocate_pick` | • For a task paused on missing stock<br>• Reserves the gap from other bins (optionally receiving) and splices in new picks |
-| | `cancel_task` | Cancel a planned or queued task and release its reservations |
-| **Exceptions** | `list_exceptions` | List open, resolved or escalated exceptions |
-| | `report_exception` | Record an exception that needs human attention |
-
-</details>
+The agent calls 10 generic one-item tools (`get_shift_state`, `close_shift`, `fulfill_orders`, `change_order`, `report_exception`, `inspect_stock`, `count_stock`, `move_stock`, `close_location`, `update_plan`), documented in [`agent_tools.md`](docs/agent_tools.md).
 
 ---
 
@@ -208,6 +213,8 @@ When a task finishes, the executor posts a `[SYSTEM EVENT]` to the conversation 
 git clone https://github.com/Michae1Park/agentic-warehouse-automation.git && cd agentic-warehouse-automation
 cp .env.example .env                        # ROBOT_BACKEND=mock for fast mode
 ```
+
+There are two ways to run it: the full Isaac demo, or the mock robot without the simulator.
 
 ### 2. Run the Isaac demo
 
@@ -228,13 +235,19 @@ docker compose up -d                        # postgres, vLLM, backend, dashboard
 
 ### 4. Evaluate
 
+The main evaluation is the [Shift Benchmark](docs/benchmark.md#running-it), run against a local backend with the mock robot:
+
 ```bash
-python3 eval/run_eval.py --seeds 1 2 3 --orders 8    # fulfillment KPIs, mock robot
-python3 eval/vlm_eval.py                             # bin perception, needs the isaac profile
+scripts/eval_backend.sh start                                # local backend, mock robot
+python3 eval/benchmark.py --cases rush-order --seeds 0      # smoke run; no flags = all cases × seeds 0–9
+python3 eval/run_eval.py --seeds 1 2 3 --orders 8            # older fulfillment-KPI harness, mock robot
+python3 eval/vlm_eval.py                                     # bin perception, needs the isaac profile
 ```
 
 <details>
 <summary><b>Once open: what you can do</b></summary>
+
+The dashboard takes chat requests, shows the live simulation and offers a teleop controller.
 
 | Area | What you can do |
 |---|---|
@@ -246,6 +259,8 @@ python3 eval/vlm_eval.py                             # bin perception, needs the
 
 <details>
 <summary><b>Isaac mode without <code>demo.sh</code>, and repository layout</b></summary>
+
+Isaac mode can also run directly through Docker Compose, without the GPU budget check that `demo.sh` adds.
 
 ```bash
 echo -e "ROBOT_BACKEND=isaac\nSIM_URL=http://localhost:8020" >> .env
