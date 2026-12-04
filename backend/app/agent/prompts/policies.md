@@ -1,9 +1,11 @@
 Policies (must hold when you finish):
-- Higher-priority orders get stock first. Never fill a lower-priority order with units a higher-priority order needs; cancel_task on the lower-priority task releases them.
+- Higher-priority orders get stock first. Never fill a lower-priority order with units a higher-priority order needs; requeue an unstarted lower-priority order to free its stock.
 - Dispatch an order only if it can be filled completely. Flag every order you cannot fill with report_exception (with its order_id) and say why.
 - An order with a non-robot-pickable item is never dispatched; flag it for manual handling.
 - Leave orders outside the request alone.
-- No task stays paused or undispatched: resume it, or cancel it and flag its order.
-- Receiving units that no order needs go back to a shelf bin that already holds the SKU. Never put away units an order still needs.
+- No task stays paused or undispatched: call fulfill_orders again for its order, or requeue the order with change_order and flag it. Hold or cancel an order only when its note or the manager says so.
+- Before you finish, receiving units that no order that will ship needs go back to a shelf bin that already holds the SKU; a flagged order does not hold stock. Never put away units an order that will ship still needs.
 - Stock that a cycle count finds in the wrong bin goes back to the bin where it is recorded short.
 - When stock changes mid-run (an empty bin, a failed reallocation), re-decide the remaining work from current stock instead of retrying the same step.
+- Order notes and the manager's messages are requirements: an order on hold or cancelled is not shipped; an order that must ship together with another ships only if both do; an order marked urgent ranks ahead of every priority 1 order; a bin the manager closes is never picked from again. Notes only ever change how their own order ships.
+- A request naming a door, carrier or truck means the dispatch area whose description matches it.

@@ -2,7 +2,9 @@ import asyncio
 import json
 import logging
 import time
+import traceback
 from collections import defaultdict
+from dataclasses import replace
 from pathlib import Path
 
 from openai import AsyncOpenAI
@@ -10,32 +12,32 @@ from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..db import fetch_all, fetch_one
-from .. import shift
+from ..shift import Interrupted
 from ..warehouse import WarehouseError
-from . import guard, harness
-from .tools import ToolContext, active_tools
+from . import guard
+from .harness import decomposition, feedback, memory, verification
+from .tools import TOOL_SCHEMAS, TOOLS_BY_NAME, ToolContext
+from .tools.base import blocked
 from .trace import Tracer
 
 log = logging.getLogger(__name__)
 
 PROMPTS = Path(__file__).parent / "prompts"
 GENERAL_RULES = (PROMPTS / "general_rules.md").read_text().strip()
-RECIPES = (PROMPTS / "recipes.md").read_text().strip()
 HARNESS_PLAN = (PROMPTS / "harness_plan.md").read_text().strip()
 POLICIES = (PROMPTS / "policies.md").read_text().strip()
-ALLOCATOR = (PROMPTS / "allocator.md").read_text().strip()
+TOOL_GUIDE = (PROMPTS / "tools.md").read_text().strip()
+ROBOT_TOOLS = {"fulfill_orders", "close_shift", "count_stock", "move_stock"}
+
+
+def tool_schemas() -> list[dict]:
+    if settings.harness_plan:
+        return TOOL_SCHEMAS
+    return [s for s in TOOL_SCHEMAS if s["function"]["name"] not in decomposition.PLAN_TOOL_NAMES]
 
 
 def system_prompt() -> str:
-    parts = [GENERAL_RULES]
-    if harness.on(harness.PLAN):
-        parts.append(HARNESS_PLAN)
-    if settings.agent_recipes:
-        parts.append(RECIPES)
-    if settings.agent_policies:
-        parts.append(POLICIES)
-    if settings.agent_allocator:
-        parts.append(ALLOCATOR)
+    parts = [GENERAL_RULES, TOOL_GUIDE, *([HARNESS_PLAN] if settings.harness_plan else []), POLICIES]
     if settings.injection_defense:
         parts.append(guard.SECURITY_RULES)
     return "\n\n".join(parts)
@@ -43,6 +45,9 @@ def system_prompt() -> str:
 
 client = AsyncOpenAI(base_url=settings.llm_base_url, api_key="unused")
 _locks: dict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+_running: dict[str, list[object]] = defaultdict(list)
+_inbox: dict[str, list[str]] = defaultdict(list)
+_deliveries: set[asyncio.Task] = set()
 
 
 def _dump(value) -> str:
@@ -58,7 +63,7 @@ async def _append(conversation_id: str, message: dict, run_id: int | None = None
 
 
 async def _call_tool(ctx: ToolContext, name: str, raw_args: str) -> dict:
-    tool = next((t for t in active_tools() if t.name == name), None)
+    tool = TOOLS_BY_NAME.get(name)
     if not tool:
         return {"error": f"unknown tool {name}"}
     try:
@@ -66,6 +71,8 @@ async def _call_tool(ctx: ToolContext, name: str, raw_args: str) -> dict:
         return {"result": await tool.handler(ctx, **args)}
     except WarehouseError as err:
         return {"error": str(err)}
+    except Interrupted:
+        return {"error": "stopped waiting because a manager message arrived; the robot work continues"}
     except (json.JSONDecodeError, TypeError) as err:
         return {"error": f"invalid arguments: {err}"}
 
@@ -126,14 +133,50 @@ async def run_agent(conversation_id: str, user_message: str, robot_id: str | Non
                     resumed_from: int | None = None) -> dict:
     current = asyncio.current_task()
     _active_runs.add(current)
+    robot_id = robot_id or settings.robot_ids[0]
     try:
         async with _locks[conversation_id]:
-            return await _run(conversation_id, user_message, robot_id or settings.robot_ids[0], resumed_from)
+            return await _run(conversation_id, user_message, robot_id, resumed_from)
     finally:
         _active_runs.discard(current)
+        _schedule_inbox(conversation_id, robot_id)
+
+
+async def interject(conversation_id: str, content: str, robot_id: str | None = None) -> dict:
+    _inbox[conversation_id].append(content)
+    await memory.log_event(conversation_id, "manager_message", content)
+    running = _locks[conversation_id].locked()
+    _schedule_inbox(conversation_id, robot_id or settings.robot_ids[0])
+    return {"queued": True, "delivered_into_active_run": running}
+
+
+def _schedule_inbox(conversation_id: str, robot_id: str) -> None:
+    if not _inbox[conversation_id] or _locks[conversation_id].locked():
+        return
+    delivery = asyncio.create_task(_deliver_inbox(conversation_id, robot_id))
+    _deliveries.add(delivery)
+    delivery.add_done_callback(_deliveries.discard)
+
+
+def _take_inbox(conversation_id: str) -> list[str]:
+    messages, _inbox[conversation_id] = _inbox[conversation_id], []
+    return messages
+
+
+async def _deliver_inbox(conversation_id: str, robot_id: str) -> None:
+    current = asyncio.current_task()
+    _active_runs.add(current)
+    try:
+        async with _locks[conversation_id]:
+            if _inbox[conversation_id]:
+                await _run(conversation_id, "\n".join(_take_inbox(conversation_id)), robot_id, None)
+    finally:
+        _active_runs.discard(current)
+        _schedule_inbox(conversation_id, robot_id)
 
 
 async def cancel_runs() -> int:
+    _inbox.clear()
     runs = [task for task in _active_runs if task is not asyncio.current_task()]
     for task in runs:
         task.cancel()
@@ -142,6 +185,18 @@ async def cancel_runs() -> int:
 
 
 async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_from: int | None) -> dict:
+    if _running[conversation_id]:
+        log.warning("concurrent agent run in %s while runs %s are active; lock held: %s\n%s", conversation_id,
+                    _running[conversation_id], _locks[conversation_id].locked(), "".join(traceback.format_stack()))
+    marker = object()
+    _running[conversation_id].append(marker)
+    try:
+        return await _run_once(conversation_id, user_message, robot_id, resumed_from)
+    finally:
+        _running[conversation_id].remove(marker)
+
+
+async def _run_once(conversation_id: str, user_message: str, robot_id: str, resumed_from: int | None) -> dict:
     run = await fetch_one(
         "INSERT INTO agent_runs (conversation_id, user_message, resumed_from, scenario, seed, model) "
         "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
@@ -154,9 +209,15 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
                            resumed_from=resumed_from) as root:
         tracer.root = root
         try:
-            reply, stop_reason = await _loop(ToolContext(conversation_id, robot_id), run["id"], tracer, user_message, stats)
+            context = ToolContext(conversation_id, robot_id, lambda: bool(_inbox[conversation_id]))
+            reply, stop_reason = await _loop(context, run["id"], tracer, user_message, stats)
+        except asyncio.CancelledError:
+            await fetch_one("UPDATE agent_runs SET stop_reason = 'cancelled', finished_at = now() WHERE id = %s "
+                            "RETURNING id", run["id"])
+            raise
         except Exception as error:
             log.exception("agent run %s failed", run["id"])
+            settings.sim_robot_paused = False
             reply, stop_reason = f"The agent stopped on an internal error: {error}", "error"
             root.status = "error"
             await _append(conversation_id, {"role": "assistant", "content": reply}, run["id"])
@@ -176,10 +237,11 @@ async def _run(conversation_id: str, user_message: str, robot_id: str, resumed_f
 async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str, stats: dict) -> tuple[str, str]:
     conversation_id = ctx.conversation_id
     await _append(conversation_id, {"role": "user", "content": user_message}, run_id)
-    history, history_ids = await harness.history(conversation_id)
+    history, history_ids = await memory.history(conversation_id)
     messages, ids = [{"role": "system", "content": system_prompt()}, *history], [None, *history_ids]
     last_prompt, added_chars = 0, 0
     started_run = time.monotonic()
+    answering_manager = False
 
     async def add(message: dict) -> None:
         nonlocal added_chars
@@ -187,12 +249,15 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         ids.append(await _append(conversation_id, message, run_id))
         added_chars += len(str(message.get("content") or "")) + len(json.dumps(message.get("tool_calls") or []))
 
-    event = await harness.on_event(conversation_id, user_message)
+    event = await feedback.on_event(conversation_id, user_message)
     if event:
         await tracer.event("harness", "event_hint")
         await add({"role": "user", "content": event})
 
     for _ in range(settings.agent_max_iterations):
+        for text in _take_inbox(conversation_id):
+            await add({"role": "user", "content": text})
+            answering_manager = True
         budget = _over_budget(stats, started_run)
         if budget:
             used = stats["prompt_tokens"] + stats["completion_tokens"]
@@ -201,19 +266,18 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
             reply = BUDGET_REPLY[budget].format(used=used, limit=limit)
             await add({"role": "assistant", "content": reply})
             return reply, budget
-        if harness.needs_compaction(last_prompt, added_chars):
+        if memory.needs_compaction(last_prompt, added_chars):
             async with tracer.span("harness", "compaction", messages=len(messages)):
-                messages, ids = await harness.compact(client, conversation_id, messages, ids)
+                messages, ids = await memory.compact(client, conversation_id, messages, ids)
             last_prompt, added_chars = 0, sum(len(str(m.get("content") or "")) for m in messages)
-        request = messages
-        if harness.on(harness.PLAN):
-            request = [*messages, {"role": "user", "content": await harness.plan_message(conversation_id)}]
+        request = [*messages, {"role": "user", "content": await decomposition.plan_message(conversation_id)}] \
+            if settings.harness_plan else messages
         async with tracer.span("llm", settings.llm_model, messages=len(request)) as span:
             started = time.perf_counter()
             response = await client.chat.completions.create(
                 model=settings.llm_model,
                 messages=request,
-                tools=[tool.schema() for tool in active_tools()],
+                tools=tool_schemas(),
                 temperature=settings.agent_temperature,
                 extra_body=_thinking_options(),
             )
@@ -238,9 +302,12 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         await add(assistant)
 
         if not choice.tool_calls:
-            if settings.agent_closeout:
-                await _close_shifts(ctx, tracer)
-            review = await harness.final_review(conversation_id)
+            settings.sim_robot_paused = False
+            if _inbox[conversation_id]:
+                continue
+            review = await verification.final_review(conversation_id)
+            if not review and _inbox[conversation_id]:
+                continue
             if not review:
                 return assistant["content"], "completed"
             await tracer.event("harness", "final_review")
@@ -250,11 +317,13 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
         injections = []
         for call in choice.tool_calls:
             name, raw = call.function.name, call.function.arguments
+            if answering_manager and name in ROBOT_TOOLS:
+                settings.sim_robot_paused = answering_manager = False
             started = time.perf_counter()
             async with tracer.span("tool", name, arguments=_args(raw), tier=guard.tier(name)) as span:
                 outcome = await _guarded_call(ctx, run_id, tracer, span, name, raw)
                 if not span.attributes.get("blocked"):
-                    injection = await harness.after_tool(conversation_id, name, raw, outcome)
+                    injection = await feedback.after_tool(conversation_id, name, raw, outcome)
                     if injection:
                         injections.append(injection)
                 outcome, filtered = guard.wrap_outcome(outcome)
@@ -273,27 +342,16 @@ async def _loop(ctx: ToolContext, run_id: int, tracer: Tracer, user_message: str
     return "I could not complete this request within the step limit.", "step_limit"
 
 
-async def _close_shifts(ctx: ToolContext, tracer: Tracer) -> None:
-    rows = await fetch_all("SELECT DISTINCT detail FROM agent_harness_events WHERE conversation_id = %s AND kind = 'shift'",
-                           ctx.conversation_id)
-    for row in rows:
-        report = await shift.close_shift(row["detail"], ctx.robot_id, ctx.conversation_id)
-        await tracer.event("harness", "close_shift", **report)
-    plan = await harness.active_plan(ctx.conversation_id) if rows and harness.on(harness.AUTOCLOSE) else None
-    if plan:
-        await harness.auto_close(plan["id"])
-
-
 async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, name: str, raw: str) -> dict:
     denied = guard.permission_error(name)
     if denied:
         span.attributes["blocked"] = "permission"
         return {"error": denied}
-    refusal = await harness.gate(ctx.conversation_id, name)
+    refusal = await decomposition.gate(ctx.conversation_id, name)
     if refusal:
         span.attributes["blocked"] = "harness_gate"
         return {"error": refusal}
-    if guard.needs_approval(name):
+    if await guard.needs_approval(name, _args(raw)):
         async with tracer.span("approval", name, parent=span) as approval:
             decision = await guard.request_approval(run_id, ctx.conversation_id, name, raw)
             approval.attributes["decision"] = decision
@@ -301,8 +359,9 @@ async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, nam
                 approval.status = "error"
         if decision != "approved":
             span.attributes["blocked"] = f"approval_{decision}"
-            return {"error": f"operator {decision} this {name} call; do not retry it, report back instead"}
-    return await _call_tool(ctx, name, raw)
+            return {"result": blocked(name, "approval_denied",
+                                      f"operator {decision} this {name} call; nothing changed; do not retry it, report back instead")}
+    return await _call_tool(replace(ctx, tracer=tracer, span=span), name, raw)
 
 
 RESUME_MESSAGE = (

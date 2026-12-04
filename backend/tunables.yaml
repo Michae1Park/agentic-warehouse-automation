@@ -1,0 +1,45 @@
+# System parameters that are meant to be tuned and compared in evaluations.
+# Loaded at backend start from TUNABLES_PATH (default: this file). Environment variables override.
+# Infrastructure settings (database, URLs, ports) live in app/config.py.
+
+agent:
+  agent_max_iterations: 200       # tool-call rounds allowed in one agent run
+  stall_tool_calls: 3             # tool calls without subgoal progress before a forced replan (needs harness_replan)
+  agent_token_budget: 0           # tokens per run, 0 = unlimited
+  agent_time_budget_s: 0          # seconds per run, 0 = unlimited
+  agent_temperature: 0.2
+
+harness:
+  harness_plan: true              # H1: structured plan with one subgoal per order, shown every turn, gates robot tools
+  harness_reanchor: true          # H2: after compaction, restore request, plan and live state from the database
+  harness_checks: true            # H3: verify a subgoal's post-condition before it closes; final review before finishing
+  harness_replan: true            # H4: failed check, unexpected stock change or stall forces a plan revision
+  harness_auto_close: true        # H5: close subgoals automatically once their check passes
+
+llm:
+  llm_model: qwen3.8-27b
+  llm_thinking: false
+  llm_thinking_budget: null       # max thinking tokens per call when thinking is on, null = unlimited
+
+context:
+  llm_context_tokens: 32768
+  compaction_threshold: 0.8       # compact at this fraction of the context window
+  compaction_tokens: null         # fixed token threshold, overrides compaction_threshold when set
+
+safety:
+  agent_allowed_tiers: [read, plan, actuate, destructive]
+  agent_approval_tiers: [destructive]
+  approval_timeout_s: 300
+  injection_defense: true
+
+robot:
+  pick_max_attempts: 3
+  nav_max_attempts: 3
+  tote_return_attempts: 3         # retries returning carried units before escalating tote_stuck
+  recovery_enabled: true
+  route_optimization: true
+  mock_robot_speed: 1.2
+  perception_mode: vlm
+  grasp_policy: scripted
+  push_policy: expert
+  vlm_grounding: true

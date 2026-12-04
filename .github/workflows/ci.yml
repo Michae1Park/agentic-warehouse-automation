@@ -43,10 +43,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: |
-          for f in db/01_schema.sql db/02_seed.sql db/03_production.sql; do
+          for f in db/*.sql; do
             PGPASSWORD=warehouse psql -h localhost -U warehouse -d warehouse -v ON_ERROR_STOP=1 -q -f "$f"
           done
-      - run: pip install "./backend[dev]"
+      - run: pip install -e "./backend[dev]"
       - working-directory: backend
         run: pytest -q tests --ignore=tests/test_smoke.py
       - working-directory: backend

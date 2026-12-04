@@ -47,9 +47,8 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 | Area | Feature | Where |
 |---|---|---|
-| **Agent** | Tool-calling loop on Qwen3.8-27B with 18 typed tools | `backend/app/agent/loop.py`, `tools.py` |
-| | Long-horizon harness: plan, anchor, completion check, replan | `agent/harness.py` |
-| | Priority allocator (`plan_shift`) and read-only `allocate_preview` | `agent/tools.py` |
+| **Agent** | Tool-calling loop on Qwen3.8-27B with 10 generic one-item tools ([design](docs/agent_design.md), [tools](docs/agent_tools.md)) | `backend/app/agent/loop.py`, `agent/tools/` |
+| | Harness: decomposition, memory, feedback, verification ([control flow](docs/control_flow.md)) | `agent/harness/` |
 | **Execution** | Persistent task state machine with retries, pauses and resume | `executor.py` |
 | | Cross-dock, reallocation, release and put-away of surplus | `warehouse.py` |
 | **Perception** | VLM bin checks, tote audit, language grounding | `perception.py` |
@@ -62,10 +61,10 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 | **Security** | Tool permission tiers: read, plan, actuate, destructive | `agent/guard.py` |
 | | Operator approval card for destructive tools (cancel, release) | `AGENT_APPROVAL_TIERS` |
 | | Prompt-injection defense: data wrapping, instruction filter, security rule | `agent/guard.py` |
-| | Prompt-injection eval: planted instructions in order and exception text | `eval/injection_eval.py` |
+| | Prompt-injection eval: planted instructions in order and exception text | `poisoned-record` case in `eval/benchmark.py` (v1 eval archived) |
 | **Durability** | Event outbox: task-finished events survive a crash | `agent_outbox` |
-| | Interrupted runs resume after a restart | `loop.recover()`, `eval/durability_eval.py` |
-| **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py`, `agent_eval.py --cases` |
+| | Interrupted runs resume after a restart | `loop.recover()` (v1 crash test archived) |
+| **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py` |
 
 </details>
 
@@ -85,21 +84,9 @@ https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
 </details>
 
-### Evaluation (`stress_xl`, Qwen3.8-27B FP8)
+### Evaluation
 
-Tested on a 20-order warehouse shift with hidden empty bins, non-pickable items, other-dock orders, and forced context compaction—scored against true physical and DB state rather than agent self-reports.
-
-| Configuration | Shift Pass | Priority Correct | Tool Calls | Shift Time |
-|---|---:|---:|---:|---:|
-| General agent (no harness) | 10% (1/10) | 30% (3/10) | 101 | ~5 min |
-| General agent (full harness) | 10% (1/10) | 20% (2/10) | 171 | ~14 min |
-| Full harness + `plan_shift` solver | 60% (3/5) | 100% (5/5) | 38 | ~4 min |
-| **Full harness + `plan_shift` + shift closer** | **100% (10/10)** | **100% (10/10)** | **17** | **~2.5 min** |
-
-* **Operational impact (full harness + `plan_shift` + shift closer):** **96%** weighted fill across fillable orders (**97%** P1, **95%** P2, **95%** P3), **0%** wrong shipments, **100% recall / 100% precision** on flagging unfillable orders, and **34k tokens / 11 s** of LLM time per shipped order.
-* **Takeaway:** Harnessing and reasoning tokens alone didn't fix scarce-stock allocation; moving deterministic allocation, preemption, put-away, and shift close-out into code did.
-
-See [Long-Horizon Evaluation](docs/LONG_HORIZON_EVALUATION.md) for the full ablation, thinking-budget test, and business metrics.
+The agent is evaluated on the [Shift Benchmark](docs/benchmark.md): 10 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Methodology and results in [evaluation.md](docs/evaluation.md) (results pending). The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
 
 <details>
 <summary><b>Limitations</b></summary>

@@ -4,7 +4,7 @@ from collections.abc import Awaitable, Callable
 
 from psycopg.types.json import Jsonb
 
-from . import perception, warehouse
+from . import perception, shift, warehouse
 from .config import settings
 from .db import fetch_all, fetch_one, pool
 from .robot.gateway import RobotError, RobotGateway
@@ -52,6 +52,8 @@ class TaskExecutor:
                 await asyncio.sleep(POLL_S)
 
     async def run_once(self) -> bool:
+        if settings.sim_robot_paused:
+            return False
         task = await self._claim_next_task()
         if task:
             await self._run_task(task)
@@ -422,12 +424,13 @@ class TaskExecutor:
                 "UPDATE tasks SET status = 'failed', finished_at = now(), error = %s WHERE id = %s",
                 (f"{failure.code}: {failure}", task["id"]),
             )
+            await warehouse.release_reservations(conn, task["id"])
             await conn.execute(
                 "UPDATE task_steps SET status = 'skipped' WHERE task_id = %s AND status = 'pending'", (task["id"],)
             )
-            await warehouse.release_reservations(conn, task["id"])
             if task["order_id"]:
                 await conn.execute("UPDATE orders SET status = 'failed' WHERE id = %s", (task["order_id"],))
         await warehouse.raise_exception(
             failure.code, str(failure), severity="critical", task_id=task["id"], order_id=task["order_id"]
         )
+        await shift.return_failed_picks(task["id"], task["order_id"], task["robot_id"], task.get("conversation_id"))

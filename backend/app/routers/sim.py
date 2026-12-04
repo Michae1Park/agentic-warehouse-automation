@@ -5,9 +5,9 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from ..agent.loop import cancel_runs
-from ..config import settings
+from ..config import TUNABLES_BASELINE, settings
 from ..db import fetch_all, fetch_one, pool
-from ..sim import scenarios
+from ..sim import benchmark, benchmark_checks
 from ..sim.world import FaultConfig, world
 
 router = APIRouter(prefix="/sim", tags=["simulation"])
@@ -23,18 +23,11 @@ class ResetRequest(BaseModel):
     seed: int = 0
     generated_orders: int = 0
     faults: FaultConfig = FaultConfig()
-    recovery_enabled: bool = True
-    route_optimization: bool = True
+    recovery_enabled: bool | None = None
+    route_optimization: bool | None = None
     time_scale: float = 1.0
     scenario: str = "default"
-    agent_recipes: bool = True
-    agent_policies: bool = False
-    agent_allocator: bool = False
-    agent_preview: bool = False
-    agent_closeout: bool = False
-    shift_solvers: list[str] = ["allocate", "preempt", "resolve", "flag", "put_away"]
-    agent_temperature: float = 0.2
-    agent_harness: list[str] = []
+    agent_temperature: float | None = None
     compaction_tokens: int | None = None
     cancel_queued: bool = False
     agent_approval_tiers: list[str] | None = None
@@ -81,34 +74,70 @@ async def reset(request: ResetRequest, http_request: Request):
                         "INSERT INTO order_lines (order_id, sku, quantity) VALUES (%s, %s, %s)", (order_id, sku, qty)
                     )
 
-        await scenarios.setup(conn, request.scenario, request.seed)
+        faults = request.faults
+        if request.scenario in benchmark.CASES:
+            faults = await benchmark.setup(conn, request.scenario, request.seed)
+        else:
+            benchmark.spec.clear()
 
-    settings.recovery_enabled = request.recovery_enabled
-    settings.route_optimization = request.route_optimization
-    settings.agent_recipes = request.agent_recipes
-    settings.agent_policies = request.agent_policies
-    settings.agent_allocator = request.agent_allocator
-    settings.agent_preview = request.agent_preview
-    settings.agent_closeout = request.agent_closeout
-    settings.shift_solvers = request.shift_solvers
-    settings.agent_temperature = request.agent_temperature
-    settings.agent_harness = set(request.agent_harness)
-    settings.compaction_tokens = request.compaction_tokens
-    settings.llm_thinking_budget = request.llm_thinking_budget
+    settings.sim_robot_paused = False
+    settings.restore_tunables(TUNABLES_BASELINE)
     settings.sim_time_scale = request.time_scale
     settings.sim_scenario, settings.sim_seed = request.scenario, request.seed
     for name in ("agent_approval_tiers", "agent_allowed_tiers"):
         if getattr(request, name) is not None:
             setattr(settings, name, set(getattr(request, name)))
-    for name in ("injection_defense", "llm_thinking", "agent_token_budget", "agent_time_budget_s"):
+    for name in ("injection_defense", "llm_thinking", "llm_thinking_budget", "agent_token_budget", "agent_time_budget_s",
+                 "agent_temperature", "compaction_tokens", "recovery_enabled", "route_optimization"):
         if getattr(request, name) is not None:
             setattr(settings, name, getattr(request, name))
-    missing = await world.load(request.seed, request.faults)
-    missing += scenarios.physical_faults(world, request.scenario)
+    missing = await world.load(request.seed, faults)
+    missing += benchmark.physical_faults()
+    if benchmark.spec:
+        await benchmark.initial_state()
     for robot in http_request.app.state.robots.values():
         if hasattr(robot, "reset"):
             await robot.reset(missing, request.seed, world.misplaced)
-    return {"status": "reset", "missing_stock": missing, "misplaced_stock": world.misplaced}
+    return {"status": "reset", "missing_stock": missing, "misplaced_stock": world.misplaced,
+            "request": benchmark.spec.get("request")}
+
+
+class Fire(BaseModel):
+    index: int
+    conversation_id: str
+
+
+def _require_case() -> None:
+    if not benchmark.spec:
+        raise HTTPException(409, "no benchmark case is loaded; reset with a benchmark scenario")
+
+
+@router.get("/tunables")
+async def tunables() -> dict:
+    return settings.tunables()
+
+
+@router.get("/benchmark")
+async def benchmark_state():
+    _require_case()
+    return {**{k: v for k, v in benchmark.spec.items() if k != "initial_stock"}, "due": await benchmark.due()}
+
+
+@router.post("/benchmark/fire")
+async def fire_event(request: Fire):
+    _require_case()
+    if not 0 <= request.index < len(benchmark.spec["events"]):
+        raise HTTPException(404, f"no event {request.index}")
+    try:
+        return await benchmark.fire(request.index, request.conversation_id)
+    except benchmark.NotReady as reason:
+        raise HTTPException(409, f"not yet: {reason}")
+
+
+@router.get("/benchmark/score")
+async def benchmark_score():
+    _require_case()
+    return await benchmark_checks.score()
 
 
 @router.get("/inventory-accuracy")
