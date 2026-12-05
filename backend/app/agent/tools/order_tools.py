@@ -70,12 +70,31 @@ async def _name_holders(result: Result, code: str) -> None:
             blocker["detail"] += await warehouse.describe_holders(blocker["item"])
 
 
+async def _paused_in_call(order_ids: list[int]) -> set[int]:
+    rows = await fetch_all("SELECT DISTINCT order_id FROM tasks WHERE order_id = ANY(%s) AND status = 'planned' "
+                           "AND error LIKE 'item_not_found%%'", order_ids)
+    return {r["order_id"] for r in rows}
+
+
 async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: list[int]):
     result = Result()
-    rows = await fetch_all("SELECT id, status, dispatch_location FROM orders WHERE id = ANY(%s)", order_ids)
+    rows = await fetch_all("SELECT id, status, priority, dispatch_location FROM orders WHERE id = ANY(%s)", order_ids)
     found = {r["id"]: r for r in rows}
+    lines = await fetch_all("SELECT DISTINCT order_id, sku FROM order_lines WHERE order_id = ANY(%s)", order_ids)
+    skus = {o: {r["sku"] for r in lines if r["order_id"] == o} for o in order_ids}
+    contended: dict[str, tuple[int, int]] = {}
+
+    def contend(order_id: int) -> None:
+        for sku in skus.get(order_id, ()):
+            if sku not in contended or found[order_id]["priority"] < contended[sku][0]:
+                contended[sku] = (found[order_id]["priority"], order_id)
+
+    for order_id in await _paused_in_call(order_ids):
+        contend(order_id)
     for order_id in order_ids:
         row = found.get(order_id)
+        rival = next((contended[sku] for sku in sorted(skus.get(order_id, ()))
+                      if row and sku in contended and contended[sku][0] < row["priority"]), None)
         if not row:
             result.add(order_id, "skipped", "not_open")
             result.block(order_id, "not_open", "order not found")
@@ -85,8 +104,16 @@ async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: li
         elif row["status"] not in OPEN:
             result.add(order_id, "skipped", "not_open")
             result.block(order_id, "not_open", row["status"])
+        elif rival:
+            result.add(order_id, "not_started", "priority_contention")
+            result.block(order_id, "priority_contention",
+                         f"held back: higher-priority order {rival[1]} (priority {rival[0]}) is paused or short on "
+                         f"stock this order needs; fulfill this order in a later call, after {rival[1]} ships or is "
+                         f"flagged")
         else:
             await _fulfill_one(ctx, result, order_id, dispatch_location)
+            if any(b["item"] == order_id and b["code"] == "short_stock" for b in result.blockers):
+                contend(order_id)
     await _name_holders(result, "short_stock")
     return result.envelope()
 

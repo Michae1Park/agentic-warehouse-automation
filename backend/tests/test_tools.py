@@ -9,7 +9,7 @@ from app.agent.tools import TOOLS_BY_NAME, ToolContext, inventory_tools, order_t
 from app.config import settings
 from app.db import fetch_all, fetch_one
 from app.warehouse import WarehouseError
-from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock
+from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, restock, set_stock
 
 CONTEXT = ToolContext(CONVERSATION, ROBOT)
 
@@ -130,6 +130,37 @@ async def test_fulfill_orders_resumes_a_paused_task_from_other_bins(executor):
     assert item(result, 1)["outcome"] == "resumed"
     assert item(result, 1)["changes"]["task_ids"] == [paused]
     assert await order_status(1) == "completed"
+
+
+async def test_fulfill_orders_holds_back_lower_priority_orders_competing_with_a_paused_one(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1, "B-01-1": 0})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(3, 3, {"SKU-1001": 1})
+    await add_order(4, 3, {"SKU-1002": 1})
+    await set_stock("SKU-1002", {"C-01-1": 1})
+    await dispatch(1)
+    await drain(executor)
+    await restock("B-01-1", "SKU-1001", 3)
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1, 3, 4])
+
+    assert result["status"] == "partial"
+    assert item(result, 1)["outcome"] == "resumed"
+    assert item(result, 3)["outcome"] == "not_started"
+    assert item(result, 4)["outcome"] == "dispatched"
+    assert codes(result) == {3: "priority_contention"}
+    assert not await fetch_one("SELECT id FROM tasks WHERE order_id = 3")
+
+
+async def test_fulfill_orders_holds_back_lower_priority_orders_competing_with_a_short_one(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(1, 1, {"SKU-1001": 2})
+    await add_order(3, 3, {"SKU-1001": 1})
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1, 3])
+
+    assert codes(result) == {1: "short_stock", 3: "priority_contention"}
 
 
 async def test_fulfill_orders_called_twice_does_not_dispatch_twice(clean_db):
