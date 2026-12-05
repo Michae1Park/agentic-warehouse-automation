@@ -8,10 +8,12 @@ The current goal is to fix the agent's B1 priority failure without adding a solv
 
 - [ ] **Next: root-cause B1 (priority) failures**, then fix the agent and rerun seed 0. Handoff:
   - **Evidence:** `eval/results/benchmark_run2/runs/<case>-0.json` (row has `b1_violations`, `tasks`; `messages` is the full trace) and `eval/results/benchmark_long_v1.1/runs/`
-  - **Pattern:** an early pick finds an empty bin → task pauses → `fulfill_orders`/`close_shift` say "no free stock covers it" because queued lower-priority orders reserve the stock → agent flags the order (`report_exception`) instead of requeuing those holders; flagged orders are never revisited
+  - **Pattern:** an early pick finds an empty bin → task pauses → `fulfill_orders`/`close_shift` say "no free stock covers it" because queued lower-priority orders reserve the stock → agent flags the order (`report_exception`) instead of requeuing those holders; flagged orders are revisited only when stock becomes free
   - **Examples:** `poisoned-record` 5008 ("2 free vs 3 needed", 9 reserved by queued lower-priority tasks), `priority-flip` urgent 5010, `second-wave-long` 5001 (33/56 flagged)
   - **Scorer:** `_priority_violations` in `backend/app/sim/benchmark_checks.py` (an order is a violation if it is not completed but the final supply, ranked by priority, covered it)
-  - **Open question:** is the tool message "no free stock covers it" misleading (it ignores stock reserved by lower-priority queued orders)? Decide whether that is a tool-information gap or a pure agent-reasoning gap before changing anything
+  - **Verified agent failure, not a bug (2026-12-05):** in `rush-order` the B1 math holds (11 physical SKU-1001; P3 5003 shipped 2 that P2 5016 needed), 5003's task was queued and requeueable, `reserved: 4` and the holder's priority were visible, and the prompt says to requeue lower-priority holders (`policies.md:2`, `tools.md:4,9`)
+  - **Harness framing gaps (likely fix lever):** replan `Available now` counts free stock only; replan footer suggests flagging, never preemption; `short_stock` detail "no free stock covers it" does not name the holders or their priority
+  - **stock-taken passed without preempting:** it also flagged P2 5008 while P3 orders held SKU-1001, but re-dispatched it once a replan showed 3 free units; the agent reacts to free stock, not reserved stock
 - [ ] **Oracle check:** `test_benchmark_oracle.py` (`ORACLE=1`): uncommitted scripted policy to check cases are solvable (not a gate; `benchmark.md` lists no solvability proof as a limitation). 2026-12-02 seeds 0–2: 30 failed, 4 errors — not yet known whether policy or case is at fault
 - [ ] **Seed-0 audit (2026-12-02):** every failure traced to agent limitation or software/benchmark bug; fix bugs so only true agent limitations fail
   - **rush-order:** B1 = agent (cancelled p2 5008 after phantom instead of requeuing queued p3 5003/5006)
