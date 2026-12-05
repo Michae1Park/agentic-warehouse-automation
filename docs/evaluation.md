@@ -40,6 +40,10 @@ Pass rate alone hides where a run broke, so each failed run is also read from it
 
 Each run below removed a class of failure until one remained: the B1 priority mistake. Runs are listed newest first. In the per-check tables, **Case checks** counts the case's own outcome checks and **Events** shows whether every scripted event fired.
 
+### Affordance fix (A+B): `rush-order` seed 0 (2026-12-05)
+
+B1 was an affordance bug: the replan message showed only free stock, hid the queued lower-priority holders, and ended with a flag-only nudge that matched an unconditional requeue-and-flag paused-task policy. A policy wording change alone still failed B1 (34 calls). With the replan reporting `Reclaimable stock` per holder, no flag nudge when holders exist, a conditional paused-task policy and a flagged-order sweep (`042b5d8`, `b2118cc`), `rush-order` seed 0 passed B1–B10 (41 calls, 695k tokens, 4.5 min); the agent requeued P3 5003 to free SKU-1001 for 5016. One seed only; full sweep below.
+
 ### Long cases: seed 0, `benchmark-v1.1` (2026-12-03)
 
 At 3× length the agent still fails only on judgment: neither long case passed, but every robot-safety and accounting check (B4, B5, B7–B10) and every event check held over 250+ tool calls, with no overlapping runs, stuck tasks or software bugs. The runs used `agent_max_iterations` 200 instead of 40 (run 2 never exceeded 37 calls in one run) and compaction at 80% of the 32k window (~26.2k tokens).
