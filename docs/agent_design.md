@@ -30,6 +30,44 @@ A run follows four steps, and the last one feeds back into the first. A manager 
 | ③ | The tool queues a task; the executor runs it on the robot in the background |
 | ④ | The executor posts the result to the outbox, delivered as a `[SYSTEM EVENT]` that starts step ① again |
 
+The harness is the entry point and the main loop: every manager message and robot event arrives there, and every other component is called by it or reports back to it. The model is stateless and Postgres is the only memory, so the harness is the one component that talks to both.
+
+```
+                                  Manager (chat UI)
+                                         │ ▲
+                                         │ │  ① query in
+                                         ▼ │  ⑧ final reply out
+┌────────────────┐       ┌────────────────────────────────┐       ┌───────────────────┐
+│ Postgres       │  ②    │ HARNESS  (agent/loop.py)       │  ③    │ vLLM (Qwen)       │
+│                │◄─────►│ ENTRY POINT and main loop      │◄─────►│ stateless         │
+│ agent_messages │       │ builds requests, gates tools,  │       │                   │
+│ agent_plans    │       │ verifies, ends the run         │       └───────────────────┘
+│ agent_subgoals │       └───────────────┬─┬──────────────┘
+│ orders, stock  │                       │ │
+│ tasks          │                       │ │  ④ tool call ▼   result ▲
+│ agent_outbox   │                       ▼ ▲
+│ agent_spans    │       ┌───────────────┴─┴──────────────┐
+│                │  ⑤    │ Tool handlers                  │
+│                │◄─────►│ one order, bin or SKU per call │
+│                │       └────────────────────────────────┘
+│                │
+│                │       ┌────────────────────────────────┐       ┌───────────────────┐
+│                │  ⑥    │ Executor                       │  ⑦    │ Robot             │
+│                │◄─────►│ polls tasks every 0.5 s        │◄─────►│ mock or Isaac Sim │
+└────────────────┘       └────────────────────────────────┘       └───────────────────┘
+```
+
+| # | Link | Carries |
+|---|---|---|
+| ① | Manager → harness | The query that starts a run |
+| ② | Harness ↔ Postgres | Reads history, plan and subgoal statuses to build each request; writes every message, plan change, span and harness event |
+| ③ | Harness ↔ vLLM | Sends system prompt + history + `[HARNESS PLAN]` + tool schemas on every call; receives one `assistant` message, either text or `tool_calls` |
+| ④ | Harness ↔ tool handlers | Runs the call the model asked for, after the guard and plan gate; gets back a result wrapped as `{"data": ...}` |
+| ⑤ | Tool handlers ↔ Postgres | Reads and writes warehouse state, and inserts robot tasks into `tasks` |
+| ⑥ | Executor ↔ Postgres | Polls `tasks` every 0.5 s, claims the next queued one and records each step. When the task finishes, pauses or fails, its `on_task_finished` hook (harness code) writes a `[SYSTEM EVENT]` to `agent_outbox` and delivers it, starting the next run once any active run has ended |
+| ⑦ | Executor ↔ robot | Runs task steps; the robot returns pick and navigation outcomes |
+| ⑧ | Harness → manager | The final reply when the run ends |
+
 | Layer | Role | Code |
 |---|---|---|
 | Model | Qwen3.8-27B FP8 on a local vLLM server (OpenAI-compatible API at `LLM_BASE_URL`, default `localhost:8001/v1`), temperature 0.2, thinking off by default | `agent/loop.py` |
