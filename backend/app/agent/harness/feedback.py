@@ -14,6 +14,19 @@ SETTLED_CHECKS = {"order_flagged", "order_withheld", "order_untouched"}
 SKU_PATTERN = re.compile(r"SKU-\d+")
 
 
+async def _reclaimable(skus: set[str], order_ids: list[int]) -> list[dict]:
+    if not skus or not order_ids:
+        return []
+    return await fetch_all(
+        """SELECT s.args->>'sku' AS sku, t.order_id, o.priority, SUM((s.args->>'quantity')::int)::INT AS quantity
+           FROM task_steps s JOIN tasks t ON t.id = s.task_id JOIN orders o ON o.id = t.order_id
+           WHERE s.action = 'pick' AND s.status = 'pending' AND t.status IN ('planned', 'queued')
+             AND t.kind = 'fulfillment' AND s.args->>'sku' = ANY(%s) AND NOT (t.order_id = ANY(%s))
+             AND o.priority > (SELECT MIN(priority) FROM orders WHERE id = ANY(%s))
+           GROUP BY s.args->>'sku', t.order_id, o.priority
+           ORDER BY s.args->>'sku', o.priority DESC, t.order_id""", list(skus), order_ids, order_ids)
+
+
 async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: list[int] | None = None) -> str:
     if not settings.harness_replan:
         return ""
@@ -26,6 +39,7 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
            FROM inventory i JOIN locations l ON l.id = i.location_id
            WHERE i.sku = ANY(%s) AND l.kind IN ('storage', 'staging') AND NOT l.quarantined
            GROUP BY i.sku ORDER BY i.sku""", list(skus))
+    reclaimable = await _reclaimable(skus, order_ids)
     plan = await decomposition.active_plan(conversation_id)
     affected = []
     if plan:
@@ -37,11 +51,15 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
                 affected.append(f"{s['key']} ({s['status']}, {s['check_type']} {s['order_id'] or s['sku'] or ''})")
     lines = [f"[HARNESS REPLAN] Trigger: {reason}"]
     if stock:
-        lines.append("Available now: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
+        lines.append("Free stock: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
+    if reclaimable:
+        lines.append("Reclaimable stock (held by queued lower-priority orders, freed by change_order requeue): "
+                     + ", ".join(f"{r['sku']} {r['quantity']} by order {r['order_id']} (priority {r['priority']})"
+                                 for r in reclaimable))
     lines.append("Affected subgoals: " + (", ".join(affected) or "none in the plan"))
     if plan:
-        lines.append("Revise the remaining plan with update_plan before the next robot "
-                     "action. An order that will not ship needs check order_flagged and an exception.")
+        lines.append("Revise the remaining plan with update_plan before the next robot action."
+                     + ("" if reclaimable else " An order that will not ship needs check order_flagged and an exception."))
         await fetch_one("UPDATE agent_plans SET needs_revision = %s WHERE id = %s RETURNING id", reason[:300], plan["id"])
     await memory.log_event(conversation_id, "replan", reason)
     return "\n".join(lines)
