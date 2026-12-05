@@ -82,6 +82,20 @@ The harness is the entry point and the main loop: every manager message and robo
 | Tracing | Span per run, LLM call, tool call, internal step, approval and harness event in `agent_spans`; optional OpenTelemetry export (`OTEL_ENDPOINT`) | `agent/trace.py` |
 | Approvals | `GET/POST /api/agent/approvals`, approval card in the chat UI | `agent/guard.py` |
 
+## Harness components
+
+The harness has five components, each a switch in `backend/tunables.yaml`. All five are on for every benchmark run; the switches exist for ablations, not as competing configurations. The plan is what the other components act on: H3's final review requires H1, and H4 and H5 work on subgoals, so turning H1 off effectively turns off the whole harness.
+
+| Flag | Component | Gated in |
+|---|---|---|
+| `harness_plan` | H1: plan, `[HARNESS PLAN]` message, plan gate | `agent/loop.py`, `harness/decomposition.py` |
+| `harness_reanchor` | H2: re-anchoring after compaction | `harness/memory.py` |
+| `harness_checks` | H3: subgoal checks and final review (needs H1) | `harness/decomposition.py`, `harness/verification.py` |
+| `harness_replan` | H4: replan triggers; `stall_tool_calls` applies only with it | `harness/feedback.py` |
+| `harness_auto_close` | H5: auto-close of subgoals whose check passes | `harness/verification.py` |
+
+To run an ablation, copy `tunables.yaml`, flip a flag and pass the copy to `eval/benchmark.py --tunables`; the effective values are saved per run as `tunables.json`.
+
 ## Principles
 
 The model decides, the database is the truth, and every write is safe to retry. Each principle below answers one question: who decides, what is true, and what keeps the system safe.
@@ -116,7 +130,7 @@ Those v2 tools still ran the `plan_shift` solver inside `fulfill_orders`, `close
 
 The harness fixed follow-through (no paused tasks, every unfilled order flagged) but not judgment; the solver was doing the allocation. Tools v3 therefore removed `plan_shift`, `decide`, `allocate_preview` and the closer, made every tool a generic one-item workflow, and replaced the v1 evaluations with the [Shift Benchmark](benchmark.md), which scores the agent alone.
 
-The harness kept its five components, H1 (plan), H2 (re-anchoring), H3 (checks), H4 (replanning) and H5 (auto-close), as switches in `backend/tunables.yaml`. All five are on for every benchmark run; the switches exist for experiments, not as competing configurations.
+The harness kept its five components as switches ([Harness components](#harness-components)).
 
 ## System prompt
 
