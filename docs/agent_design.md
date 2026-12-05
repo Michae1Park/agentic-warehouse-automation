@@ -82,7 +82,7 @@ The harness kept its five components, H1 (plan), H2 (re-anchoring), H3 (checks),
 
 ## System prompt
 
-The prompt states the policies that must hold when the shift ends rather than step-by-step recipes, because recipes inflated v1 scores the same way the solver did. It is built per call from four files in `agent/prompts/` plus the security rule:
+The prompt states the policies that must hold when the shift ends rather than step-by-step recipes, because recipes inflated v1 scores the same way the solver did. It is assembled at the start of each run from four files in `agent/prompts/` plus the security rule, then sent unchanged with every model call:
 
 | File | Content |
 |---|---|
