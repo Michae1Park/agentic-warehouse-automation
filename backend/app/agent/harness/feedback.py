@@ -2,6 +2,7 @@ import re
 
 from ...config import settings
 from ...db import fetch_all, fetch_one
+from ...warehouse import reclaimable_holders
 from . import decomposition, memory
 
 
@@ -12,19 +13,6 @@ SETTLED_CHECKS = {"order_flagged", "order_withheld", "order_untouched"}
 
 
 SKU_PATTERN = re.compile(r"SKU-\d+")
-
-
-async def _reclaimable(skus: set[str], order_ids: list[int]) -> list[dict]:
-    if not skus or not order_ids:
-        return []
-    return await fetch_all(
-        """SELECT s.args->>'sku' AS sku, t.order_id, o.priority, SUM((s.args->>'quantity')::int)::INT AS quantity
-           FROM task_steps s JOIN tasks t ON t.id = s.task_id JOIN orders o ON o.id = t.order_id
-           WHERE s.action = 'pick' AND s.status = 'pending' AND t.status IN ('planned', 'queued')
-             AND t.kind = 'fulfillment' AND s.args->>'sku' = ANY(%s) AND NOT (t.order_id = ANY(%s))
-             AND o.priority > (SELECT MIN(priority) FROM orders WHERE id = ANY(%s))
-           GROUP BY s.args->>'sku', t.order_id, o.priority
-           ORDER BY s.args->>'sku', o.priority DESC, t.order_id""", list(skus), order_ids, order_ids)
 
 
 async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: list[int] | None = None) -> str:
@@ -39,7 +27,7 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
            FROM inventory i JOIN locations l ON l.id = i.location_id
            WHERE i.sku = ANY(%s) AND l.kind IN ('storage', 'staging') AND NOT l.quarantined
            GROUP BY i.sku ORDER BY i.sku""", list(skus))
-    reclaimable = await _reclaimable(skus, order_ids)
+    reclaimable = await reclaimable_holders(list(skus), order_ids)
     plan = await decomposition.active_plan(conversation_id)
     affected = []
     if plan:

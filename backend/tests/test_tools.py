@@ -360,7 +360,7 @@ async def test_replan_counts_only_pickable_free_stock(clean_db):
 
     hint = await feedback.after_tool(CONVERSATION, "fulfill_orders", "{}", {"result": result})
 
-    assert "Available now: SKU-1001 2" in hint
+    assert "Free stock: SKU-1001 2" in hint
 
 
 async def test_expected_blocker_does_not_force_a_revision(clean_db):

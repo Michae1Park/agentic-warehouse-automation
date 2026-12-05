@@ -728,3 +728,26 @@ async def presence_counts(location_id: str, seen: dict[str, int]) -> tuple[dict[
     recorded = {r["sku"]: r["quantity"] for r in rows}
     counts = {sku: qty for sku, qty in recorded.items() if sku in seen}
     return counts, sorted(set(seen) - set(recorded))
+
+
+async def reclaimable_holders(skus: list[str], order_ids: list[int]) -> list[dict]:
+    if not skus or not order_ids:
+        return []
+    return await fetch_all(
+        """SELECT s.args->>'sku' AS sku, t.order_id, o.priority, SUM((s.args->>'quantity')::int)::INT AS quantity
+           FROM task_steps s JOIN tasks t ON t.id = s.task_id JOIN orders o ON o.id = t.order_id
+           WHERE s.action = 'pick' AND s.status = 'pending' AND t.status IN ('planned', 'queued')
+             AND t.kind = 'fulfillment' AND s.args->>'sku' = ANY(%s) AND NOT (t.order_id = ANY(%s))
+             AND o.priority > (SELECT MIN(priority) FROM orders WHERE id = ANY(%s))
+           GROUP BY s.args->>'sku', t.order_id, o.priority
+           ORDER BY s.args->>'sku', o.priority DESC, t.order_id""", list(skus), order_ids, order_ids)
+
+
+async def describe_holders(order_id: int) -> str:
+    skus = [r["sku"] for r in await fetch_all("SELECT DISTINCT sku FROM order_lines WHERE order_id = %s", order_id)]
+    holders = await reclaimable_holders(skus, [order_id])
+    if not holders:
+        return ""
+    return ("; reclaimable from queued lower-priority orders (change_order requeue them, then fulfill this order "
+            "without them): " + ", ".join(f"order {h['order_id']} (priority {h['priority']}) holds {h['sku']} "
+                                          f"{h['quantity']}" for h in holders))

@@ -64,6 +64,12 @@ async def _fulfill_one(ctx: ToolContext, result: Result, order_id: int, dock: st
     result.wait_for(*result.items[-1].get("changes", {}).get("task_ids", []))
 
 
+async def _name_holders(result: Result, code: str) -> None:
+    for blocker in result.blockers:
+        if blocker["code"] == code and isinstance(blocker["item"], int):
+            blocker["detail"] += await warehouse.describe_holders(blocker["item"])
+
+
 async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: list[int]):
     result = Result()
     rows = await fetch_all("SELECT id, status, dispatch_location FROM orders WHERE id = ANY(%s)", order_ids)
@@ -81,6 +87,7 @@ async def fulfill_orders(ctx: ToolContext, dispatch_location: str, order_ids: li
             result.block(order_id, "not_open", row["status"])
         else:
             await _fulfill_one(ctx, result, order_id, dispatch_location)
+    await _name_holders(result, "short_stock")
     return result.envelope()
 
 
