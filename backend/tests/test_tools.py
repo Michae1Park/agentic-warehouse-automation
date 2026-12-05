@@ -351,6 +351,18 @@ async def test_unexpected_blocker_forces_a_plan_revision(clean_db):
     assert (await decomposition.active_plan(CONVERSATION))["needs_revision"]
 
 
+async def test_replan_counts_only_pickable_free_stock(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 3, "A-02-1": 2})
+    await fetch_one("UPDATE locations SET quarantined = true WHERE id = 'A-01-1' RETURNING id")
+    await add_order(1, 1, {"SKU-1001": 3})
+    await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+
+    hint = await feedback.after_tool(CONVERSATION, "fulfill_orders", "{}", {"result": result})
+
+    assert "Available now: SKU-1001 2" in hint
+
+
 async def test_expected_blocker_does_not_force_a_revision(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 1})
     await add_order(1, 1, {"SKU-1001": 2})

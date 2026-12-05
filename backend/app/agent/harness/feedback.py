@@ -21,7 +21,11 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
     skus = set(SKU_PATTERN.findall(f"{reason} {text}"))
     for order_id in order_ids:
         skus |= {r["sku"] for r in await fetch_all("SELECT sku FROM order_lines WHERE order_id = %s", order_id)}
-    stock = await fetch_all("SELECT sku, available FROM inventory_levels WHERE sku = ANY(%s) ORDER BY sku", list(skus))
+    stock = await fetch_all(
+        """SELECT i.sku, SUM(i.quantity - i.reserved)::INT AS available
+           FROM inventory i JOIN locations l ON l.id = i.location_id
+           WHERE i.sku = ANY(%s) AND l.kind IN ('storage', 'staging') AND NOT l.quarantined
+           GROUP BY i.sku ORDER BY i.sku""", list(skus))
     plan = await decomposition.active_plan(conversation_id)
     affected = []
     if plan:
