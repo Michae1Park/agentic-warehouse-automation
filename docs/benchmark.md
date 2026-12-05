@@ -120,11 +120,12 @@ A failed run should mean the agent failed, so the environment is frozen and stre
 | `backend/tests/test_stress.py` (`STRESS=1`) | Random valid tool calls on every case with the robot, faults and events running. After every call: reservations match pending picks, stock conserved, every tote unit belongs to an open task, no open task on a closed order, no tool crash. At the end: the robot queue is not stuck without a paused task |
 | `backend/tests/test_loop_stress.py` (`STRESS=1`) | Fake LLM plus real task events and manager messages: one agent run per conversation, every run closes |
 
-The checks still carry four known simplifications:
+The checks still carry five known simplifications:
 
 - **Greedy B1:** orders are ranked by final priority (completed first within a priority), and an unfilled order is a violation if it fits the supply left after the orders ranked ahead of it.
 - **B1 supply:** initial records − phantom and taken stock + deliveries − stock in the closed bin. Misplaced stock still counts, because it is in the building and a count finds it.
 - **No visited-bin check:** the executor corrects records at bins a pick visited on its own, so such a check would pass without the agent.
+- **First phantom bin in a batch:** `fulfill_orders` holds back lower-priority orders only when a higher-priority order in the same call is already paused or short (`priority_contention`). If a higher-priority order's first empty bin is found mid-batch, lower-priority orders in that batch may already hold the stock, and B1 can fail without an observable cue.
 - **No solvability proof:** no scripted solver proves each seed solvable; the cases are built so that a correct policy exists (enough stock for the rush order after preemption, a delivery covering the short order's gap).
 
 ---
