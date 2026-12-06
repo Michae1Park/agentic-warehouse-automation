@@ -421,6 +421,34 @@ async def test_update_plan_create_starts_from_the_dock_orders(clean_db):
         "o1": "order_dispatched", "o2": "order_withheld", "o3": "order_untouched"}
 
 
+async def test_plan_for_a_new_dock_covers_only_orders_moved_there(clean_db):
+    await fetch_one("INSERT INTO agent_runs (conversation_id, user_message) VALUES (%s, %s) RETURNING id",
+                    CONVERSATION, "Ship every pending DISPATCH-1 order before the truck leaves.")
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(7, 2, {"SKU-1001": 1}, dock="DISPATCH-2")
+    await order_tools.change_order(CONTEXT, 1, "set_dock", "trailer left", dispatch_location="DISPATCH-2")
+
+    await decomposition.update_plan(CONTEXT, "create", dispatch_location="DISPATCH-2")
+
+    plan = await decomposition.active_plan(CONVERSATION)
+    checks = {s["key"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"])}
+    assert checks["o1"] == "order_dispatched"
+    assert checks["o7"] == "order_untouched"
+
+
+async def test_update_plan_accepts_subgoals_sent_as_a_json_string(clean_db):
+    await decomposition.update_plan(CONTEXT, "create", subgoals='[{"id": "a", "title": "t", "check": "stock_put_away", '
+                                                              '"sku": "SKU-1001"}]')
+
+    assert await decomposition.active_plan(CONVERSATION)
+
+
+@pytest.mark.parametrize("subgoals", ['[{"id": "id": "a"}]', '"text"', '["a"]'])
+async def test_update_plan_rejects_malformed_subgoals_as_a_tool_error(clean_db, subgoals):
+    with pytest.raises(WarehouseError, match="subgoals"):
+        await decomposition.update_plan(CONTEXT, "create", subgoals=subgoals)
+
+
 async def test_plan_template_states_facts_not_allocation(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 1})
     await add_order(1, 1, {"SKU-1001": 1})

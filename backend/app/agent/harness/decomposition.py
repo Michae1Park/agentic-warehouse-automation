@@ -1,3 +1,6 @@
+import json
+import re
+
 from ... import shift
 from ...config import settings
 from ...db import fetch_all, fetch_one
@@ -139,11 +142,40 @@ async def update_subgoal(ctx, id: str, status: str, note: str | None = None, che
     return reply
 
 
-async def dock_subgoals(dock: str) -> list[dict]:
+def _subgoal_list(subgoals) -> list[dict]:
+    if isinstance(subgoals, str):
+        try:
+            subgoals = json.loads(subgoals)
+        except json.JSONDecodeError as error:
+            raise WarehouseError(f"subgoals must be a JSON array of objects: {error}")
+    if not isinstance(subgoals, list) or not all(isinstance(item, dict) for item in subgoals):
+        raise WarehouseError("subgoals must be an array of objects")
+    return subgoals
+
+
+async def _request_dock(conversation_id: str) -> str | None:
+    row = await fetch_one("SELECT user_message FROM agent_runs WHERE conversation_id = %s ORDER BY id LIMIT 1",
+                          conversation_id)
+    match = re.search(r"DISPATCH-\d+", row["user_message"]) if row else None
+    return match.group(0) if match else None
+
+
+async def _moved_to(dock: str) -> set[int]:
+    rows = await fetch_all("SELECT DISTINCT order_id FROM exceptions WHERE type = 'dock_changed' AND message LIKE %s",
+                           f"Order % moved to {dock}:%")
+    return {r["order_id"] for r in rows}
+
+
+async def dock_subgoals(dock: str, conversation_id: str | None = None) -> list[dict]:
     open_orders = await fetch_all("SELECT id, priority FROM orders WHERE dispatch_location = %s "
                                   "AND status IN ('pending', 'in_progress') ORDER BY priority, id", dock)
+    request_dock = await _request_dock(conversation_id) if conversation_id else None
+    moved = await _moved_to(dock) if request_dock not in (None, dock) else set()
+    in_scope = [o for o in open_orders if request_dock in (None, dock) or o["id"] in moved]
     subgoals = [{"id": f"o{o['id']}", "title": f"order {o['id']} (P{o['priority']})", "check": "order_dispatched",
-                 "order_id": o["id"]} for o in open_orders]
+                 "order_id": o["id"]} for o in in_scope]
+    subgoals += [{"id": f"o{o['id']}", "title": f"order {o['id']} (outside the request)", "check": "order_untouched",
+                  "order_id": o["id"]} for o in open_orders if o not in in_scope]
     subgoals += [{"id": f"o{e['order_id']}", "title": f"order {e['order_id']} {e['status']}",
                   "check": "order_withheld", "order_id": e["order_id"]} for e in await shift.withheld(dock)]
     receiving = await fetch_all("SELECT sku, quantity FROM inventory WHERE location_id = 'STAGING-1' AND quantity > 0 "
@@ -162,13 +194,15 @@ async def update_plan(ctx, action: str, objective: str | None = None, dispatch_l
                       note: str | None = None, check: str | None = None, order_id: int | None = None,
                       task_id: int | None = None):
     if action == "create":
-        items = {s["id"]: s for s in await dock_subgoals(dispatch_location)} if dispatch_location else {}
-        items.update({str(s.get("id")): s for s in subgoals or []})
+        subgoals = _subgoal_list(subgoals or [])
+        items = ({s["id"]: s for s in await dock_subgoals(dispatch_location, ctx.conversation_id)}
+                 if dispatch_location else {})
+        items.update({str(s.get("id")): s for s in subgoals})
         if not items:
             raise WarehouseError("create needs dispatch_location or subgoals")
         return await create_plan(ctx, objective or f"ship {dispatch_location}", list(items.values()))
     if action == "add":
-        return await add_subgoals(ctx, subgoals or [])
+        return await add_subgoals(ctx, _subgoal_list(subgoals or []))
     if action == "update":
         if not id or not status:
             raise WarehouseError("update needs id and status")
@@ -231,7 +265,8 @@ def plan_tools(tool_cls, params) -> list:
     return [tool_cls(
         "update_plan",
         "Write or revise the plan. create: one subgoal per order or chore, each with a post-condition check; with "
-        "dispatch_location it starts from facts only (order_dispatched per open order of that area, order_withheld per "
+        "dispatch_location it starts from facts only (order_dispatched per open order of that area in the request; for "
+        "an area outside the request only orders moved there, the rest order_untouched; order_withheld per "
         "held or cancelled one, stock_put_away per SKU in receiving, order_untouched for other areas; id o<order>) "
         "and your subgoals override or extend it; replaces any active plan. add: add subgoals. update: "
         "set a subgoal's status (done runs its check) and optionally change its check or target.",
