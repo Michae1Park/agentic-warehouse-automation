@@ -739,8 +739,9 @@ async def reclaimable_holders(skus: list[str], order_ids: list[int]) -> list[dic
            WHERE s.action = 'pick' AND s.status = 'pending' AND t.status IN ('planned', 'queued')
              AND t.kind = 'fulfillment' AND s.args->>'sku' = ANY(%s) AND NOT (t.order_id = ANY(%s))
              AND o.priority > (SELECT MIN(priority) FROM orders WHERE id = ANY(%s))
+             AND o.dispatch_location IN (SELECT dispatch_location FROM orders WHERE id = ANY(%s))
            GROUP BY s.args->>'sku', t.order_id, o.priority
-           ORDER BY s.args->>'sku', o.priority DESC, t.order_id""", list(skus), order_ids, order_ids)
+           ORDER BY s.args->>'sku', o.priority DESC, t.order_id""", list(skus), order_ids, order_ids, order_ids)
 
 
 async def describe_holders(order_id: int) -> str:

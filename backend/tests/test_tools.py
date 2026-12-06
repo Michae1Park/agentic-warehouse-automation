@@ -163,6 +163,21 @@ async def test_fulfill_orders_holds_back_lower_priority_orders_competing_with_a_
     assert codes(result) == {1: "short_stock", 3: "priority_contention"}
 
 
+async def test_short_stock_names_only_holders_on_the_same_dock(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await add_order(3, 3, {"SKU-1001": 1})
+    await add_order(4, 3, {"SKU-1001": 1}, dock="DISPATCH-2")
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [3])
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-2", [4])
+    await add_order(1, 1, {"SKU-1001": 1})
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+
+    detail = result["pending"]["blockers"][0]["detail"]
+    assert "order 3 " in detail
+    assert "order 4 " not in detail
+
+
 async def test_fulfill_orders_called_twice_does_not_dispatch_twice(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 2})
     await add_order(1, 1, {"SKU-1001": 1})
