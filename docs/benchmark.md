@@ -111,7 +111,7 @@ Fixtures, faults and events live in `backend/app/sim/benchmark.py`, and the chec
 
 ## Trusting the benchmark
 
-A failed run should mean the agent failed, so the environment is frozen and stress-tested before the agent is scored. The environment, checks, tools and prompts are frozen at git tag `benchmark-v1` (`benchmark-v1.1` adds the long cases), and after a freeze they change only for a broken invariant, a failing test or a reproduced bug, never to move a score. Each such change gets a regression test and a line in [`evaluation.md`](evaluation.md). A freeze also requires `test_stress.py` (10 seeds × 300 steps) and `test_loop_stress.py` to pass, and none of the suites below calls the LLM:
+A failed run should mean the agent failed, so the environment is frozen and stress-tested before the agent is scored. The environment, checks, tools and prompts are frozen at git tag `benchmark-v1` (`benchmark-v1.1` adds the long cases; `benchmark-v1.2` makes event triggers reachable and marks runs with unfired events invalid), and after a freeze they change only for a broken invariant, a failing test or a reproduced bug, never to move a score. Each such change gets a regression test and a line in [`evaluation.md`](evaluation.md). A freeze also requires `test_stress.py` (10 seeds × 300 steps) and `test_loop_stress.py` to pass, and none of the suites below calls the LLM:
 
 | Suite | What it checks |
 |---|---|
