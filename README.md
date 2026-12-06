@@ -24,7 +24,11 @@ One model plans the work, checks shelves by vision and directs a simulated mobil
 
 ### Documentation
 
-The README covers the robotics demo, the simulator and how to run it; the docs cover the agent and its evaluation. They read in order, each ending with a link to the next:
+The README covers the robotics demo, the simulator and how to run it; the docs cover the agent and its evaluation.
+
+The agent is one LLM inside a harness that gates and checks its work against the database. The model makes every decision that compares orders, such as which one gets scarce stock when a priority-1 rush order claims a SKU another order has reserved. Each tool does single-item work with no planning, and Postgres holds the only copy of warehouse state, so the benchmark scores the model rather than a hidden solver.
+
+The docs read in order, each ending with a link to the next:
 
 1. [Agent design](docs/agent_design.md): what the agent is and why it has no solver
 2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
