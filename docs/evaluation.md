@@ -4,7 +4,7 @@ The agent passes 1 of 10 standard cases and 0 of 2 long cases on seed 0, and nea
 
 ## Methodology
 
-The system under test is one configuration: the agent with its full harness and the 10 generic tools. Earlier evaluations compared solver ceilings, which measured the solver rather than the agent ([background](agent_design.md#how-the-design-got-here)). Harness ablations (H1–H6 switched off one at a time, [components](agent_design.md#harness-components)) are separate experiments that measure what each component contributes; they are not competing configurations. For the same reason there is no answer sheet: no tool allocates across orders or runs the shift, and the prompt states end-state policies, not step recipes.
+The system under test is one configuration: the agent with its full harness and the 10 generic tools. Earlier evaluations compared solver ceilings, which measured the solver rather than the agent ([background](agent_design.md#how-the-design-got-here)). Harness ablations (H1–H5 switched off one at a time; H6 is off in the final configuration, [components](agent_design.md#harness-components)) are separate experiments that measure what each component contributes; they are not competing configurations. For the same reason there is no answer sheet: no tool allocates across orders or runs the shift, and the prompt states end-state policies, not step recipes.
 
 The environment is the local backend with Postgres and the mock robot's simulated physical world, without Isaac Sim, which isolates planning, state tracking and tool decisions and keeps runs fast and deterministic. Each case runs on 10 seeds; a seed fixes the fixture, faults, event targets and which of two message phrasings is used, so reruns meet the same situation and the phrasings test robustness to wording. Events fire on progress (after the Nth completed order, the first flag, or a settled wave) rather than on time, so every run meets them at a comparable point regardless of agent speed.
 
@@ -42,7 +42,7 @@ Each run below removed a class of failure until one remained: the B1 priority mi
 
 ### Run 5: short cases, seed 0, `benchmark-v1.2` (2026-12-06)
 
-All fixes plus H6, long cases skipped. **5/10 pass** (run 4 seed 0: 6/10). Same result as run 4 on 7/10 cases; `priority-flip` and `hold-lifted` went pass → fail, `poisoned-record` fail → pass, within single-seed run-to-run variance, so the bug fixes did not shift the numbers and run 4 stays usable. `dock-switch` still fails B4, now because the agent wrote its own "ship all DISPATCH-2 orders" subgoals (the template no longer suggests them): a genuine scope error. No invalid runs, no crashes.
+All fixes plus H6 (since switched off, see below), long cases skipped. **5/10 pass** (run 4 seed 0: 6/10). Same result as run 4 on 7/10 cases; `priority-flip` and `hold-lifted` went pass → fail, `poisoned-record` fail → pass, within single-seed run-to-run variance, so the bug fixes did not shift the numbers and run 4 stays usable. `dock-switch` still fails B4, now because the agent wrote its own "ship all DISPATCH-2 orders" subgoals (the template no longer suggests them): a genuine scope error. No invalid runs, no crashes.
 
 | Case | Run 5 | Run 4 s0 | Failed checks (run 5) | Wall (min) |
 |---|---|---|---|---|
@@ -57,7 +57,19 @@ All fixes plus H6, long cases skipped. **5/10 pass** (run 4 seed 0: 6/10). Same 
 | `second-wave` | ❌ | ❌ | B1 | 11.7 |
 | `full-disruption` | ❌ | ❌ | B1, B6, rush_completed, delivered_order_completed | 4.8 |
 
-H6 refuses repeats but does not end loops: in `stock-taken` it refused 80 calls, yet the agent made 223 calls (99 `close_shift`) and 220 LLM calls (3.6M prompt tokens) before passing. H6 needs an escalation.
+#### Negative result: H6 repeat guard (dropped)
+
+H6 refused an identical tool call while the warehouse state and plan were unchanged, to stop the repeat-call loops seen in run 4 (up to 163 identical `inspect_stock` calls). On the same seed it made the agent worse: the refusal provoked more retries instead of moving the agent on.
+
+| Seed 0, 10 short cases | Without H6 (run 4) | With H6 (run 5) | Change |
+|---|---|---|---|
+| Tool calls | 592 | 889 | +50% |
+| LLM calls | 573 | 903 | +58% |
+| Wall time (min) | 60 | 87 | +45% |
+| `stock-taken` calls / min | 74 / 7.0 | 223 / 19.1 (80 refused) | ×3 |
+| `hold-lifted` calls / min | 59 / 6.6 | 190 / 16.6 (71 refused) | ×3 |
+
+H6 refused only read and plan calls (`close_shift`, `get_shift_state`, `update_plan`), never a robot action, and the two cases that went pass → fail trace to known agent misses (flip not restored, failed grasps unhandled), so it cost time and tokens rather than correctness. It is off by default (`harness_repeat_guard: false`) and kept behind its switch; the final configuration is the one run 4 measured.
 
 ### Run 4: short cases × seeds 0–9, after the B1 affordance fixes (2026-12-06)
 

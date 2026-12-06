@@ -84,7 +84,7 @@ The harness is the entry point and the main loop: every manager message and robo
 
 ## Harness components
 
-The harness has six components, each a switch in `backend/tunables.yaml`. All six are on for every benchmark run; the switches exist for ablations, not as competing configurations. The plan is what the other components act on: H3's final review requires H1, and H4 and H5 work on subgoals, so turning H1 off effectively turns off the whole harness.
+The harness has six components, each a switch in `backend/tunables.yaml`. H1–H5 are on for every benchmark run and H6 is off; the switches exist for ablations, not as competing configurations. The plan is what the other components act on: H3's final review requires H1, and H4 and H5 work on subgoals, so turning H1 off effectively turns off the whole harness.
 
 | Flag | Component | Gated in |
 |---|---|---|
@@ -93,7 +93,7 @@ The harness has six components, each a switch in `backend/tunables.yaml`. All si
 | `harness_checks` | H3: subgoal checks and final review (needs H1) | `harness/decomposition.py`, `harness/verification.py` |
 | `harness_replan` | H4: replan triggers; `stall_tool_calls` applies only with it | `harness/feedback.py` |
 | `harness_auto_close` | H5: auto-close of subgoals whose check passes | `harness/verification.py` |
-| `harness_repeat_guard` | H6: an identical tool call is not run while the warehouse state and the plan are unchanged since the last one; the agent is told to act on the earlier result | `harness/repeats.py` |
+| `harness_repeat_guard` | H6: an identical tool call is not run while the warehouse state and the plan are unchanged since the last one; the agent is told to act on the earlier result. **Off**: it lengthened loops (negative result in [evaluation](evaluation.md)) | `harness/repeats.py` |
 
 To run an ablation, copy `tunables.yaml`, flip a flag and pass the copy to `eval/benchmark.py --tunables`; the effective values are saved per run as `tunables.json`.
 

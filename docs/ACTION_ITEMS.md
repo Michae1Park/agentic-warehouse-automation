@@ -29,8 +29,8 @@ The current goal is to fix the agent's B1 priority failure without adding a solv
   - [x] **Fix: event triggers** (`408d249`, user approved 2026-12-06: count triggers also fire once the dock settles; stock_taken takes ≥1 bin; priority flip falls back to an open P3; runs with unfired events reported invalid. Stress suites pass. Env changed after `benchmark-v1.1` → new tag needed before the next sweep) that depend on agent progress (≥ N completed, ≥ 2 bins with picks, untouched P3) never fire in 4/100 runs; decide: invalidate such runs or loosen triggers (benchmark change → user approval)
   - [x] **Repeat-call loop:** H6 repeat guard (identical call + unchanged state fingerprint → not run, agent told to act on the earlier result; `harness_repeat_guard`). Run 4 stopped at 101/120 to rerun with all fixes. identical calls 2–3× everywhere, 163× `inspect_stock` in `second-wave-long` s0 (timeout); consider a repeat-call guard or 'unchanged since last call' for reads
   - [x] **Run 5 (seed 0, short cases, v1.2):** 5/10, matches run 4 within noise → reuse run 4 as the C3 data point
-  - [ ] **H6 escalation:** refused repeats still loop (stock-taken: 80 refused, 99 `close_shift`); end the turn or force a report after N refusals
-  - [ ] **Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H6 ablation on v1.2; decide seeds/budget
+  - [x] **H6 dropped (2026-12-06):** +58% LLM calls, +45% wall time on seed 0; switched off (`harness_repeat_guard: false`), documented as a negative result. Repeat loops remain an open agent limitation
+  - [ ] **Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H5 ablation on v1.2 (run 4 = final config); decide seeds/budget
   - [ ] **Agent misses to iterate on:** B5 failed tasks left unhandled; B6 receiving not put away; flagged orders not re-checked after hold lift/delivery (Fix B sweep not working → try harness notification); urgent flipped order not shipped
   - [x] **Small:** filter `reclaimable_holders` by dock (`d7af32e`)
   - [ ] **Duplicate calls:** agent repeats identical `change_order requeue 5004` 2–3× in `rush-order` s0 (state tracking)
@@ -69,7 +69,7 @@ These items do not block the benchmark work; the robotics track is paused while 
 - [ ] **MCP:** consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] **Compaction:** test H2 with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] **Triage variance:** don't refill a bin a count just corrected; guard against repeated identical lookups
-- [ ] **Harness ablation:** rerun H1–H6 on benchmark-v1.2, one switch off at a time via `--tunables` ([components](agent_design.md#harness-components)); expect H1 off ≈ no harness, since H3–H5 act on the plan; results → `docs/evaluation.md` (2026-12-05)
+- [ ] **Harness ablation:** rerun H1–H5 on benchmark-v1.2, one switch off at a time via `--tunables` ([components](agent_design.md#harness-components)); expect H1 off ≈ no harness, since H3–H5 act on the plan; results → `docs/evaluation.md` (2026-12-05)
 - [ ] **Priority (idea, on hold):** real goal decomposition (state the target end state and allocation first, then derive subgoals with `depends_on` for intermediate states) and smarter context management as a possible B1 fix; today's "decomposition" is only the dock template plus checks (2026-12-05)
 - [ ] **Cost table:** from the next ablation (`eval/cost_report.py`)
 - [ ] **Durable inbox:** manager messages sent during a run sit in memory (`_inbox`, `backend/app/agent/loop.py`) and are lost if the backend crashes before the next iteration; persist them (e.g. through `agent_outbox`) and replay in `recover()` (2026-12-04)
