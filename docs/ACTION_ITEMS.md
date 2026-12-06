@@ -2,6 +2,10 @@
 
 Working checklist for the Agentic Warehouse Automation project: open work first, then completed work as history. Findings live in [`evaluation.md`](evaluation.md) and design decisions in [`agent_design.md`](agent_design.md); this file links to them rather than repeating them. Results are in `eval/results/benchmark/`, and evaluation v1 is archived in `archive/eval_v1/`.
 
+## Case study
+
+- [ ] **Case study data:** pre-fix agent on 10 short cases × seeds 0–9; failure-class tagging per stage; optional: long cases × 10 seeds, Shift Benchmark harness ablation ([TBD tables](casestudy.md#progression-across-stages))
+
 ## Next — Shift Benchmark (`benchmark-v1.1`)
 
 The current goal is to fix the agent's B1 priority failure without adding a solver, then run the full sweep ([results so far](evaluation.md#results)).
