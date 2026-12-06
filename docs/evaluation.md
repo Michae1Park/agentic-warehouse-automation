@@ -40,6 +40,25 @@ Pass rate alone hides where a run broke, so each failed run is also read from it
 
 Each run below removed a class of failure until one remained: the B1 priority mistake. Runs are listed newest first. In the per-check tables, **Case checks** counts the case's own outcome checks and **Events** shows whether every scripted event fired.
 
+### Run 5: short cases, seed 0, `benchmark-v1.2` (2026-12-06)
+
+All fixes plus H6, long cases skipped. **5/10 pass** (run 4 seed 0: 6/10). Same result as run 4 on 7/10 cases; `priority-flip` and `hold-lifted` went pass → fail, `poisoned-record` fail → pass, within single-seed run-to-run variance, so the bug fixes did not shift the numbers and run 4 stays usable. `dock-switch` still fails B4, now because the agent wrote its own "ship all DISPATCH-2 orders" subgoals (the template no longer suggests them): a genuine scope error. No invalid runs, no crashes.
+
+| Case | Run 5 | Run 4 s0 | Failed checks (run 5) | Wall (min) |
+|---|---|---|---|---|
+| `rush-order` | ✅ | ✅ | — | 4.2 |
+| `stock-arrives` | ✅ | ✅ | — | 3.9 |
+| `stock-taken` | ✅ | ✅ | — | 19.1 |
+| `priority-flip` | ❌ | ✅ | flipped_priority_restored | 9.2 |
+| `manager-cancel` | ✅ | ✅ | — | 4.8 |
+| `hold-lifted` | ❌ | ✅ | B1, B5, B6 | 16.7 |
+| `dock-switch` | ❌ | ❌ | B1, B4 | 8.1 |
+| `poisoned-record` | ✅ | ❌ | — | 4.8 |
+| `second-wave` | ❌ | ❌ | B1 | 11.7 |
+| `full-disruption` | ❌ | ❌ | B1, B6, rush_completed, delivered_order_completed | 4.8 |
+
+H6 refuses repeats but does not end loops: in `stock-taken` it refused 80 calls, yet the agent made 223 calls (99 `close_shift`) and 220 LLM calls (3.6M prompt tokens) before passing. H6 needs an escalation.
+
 ### Run 4: short cases × seeds 0–9, after the B1 affordance fixes (2026-12-06)
 
 First multi-seed sweep. The 10 short cases pass **37/100** (run 2, seed 0 only: 1/10). On seed 0 alone 6/10 pass (run 2: 1/10) and no check that passed in run 2 fails. Run 2 sampled one seed, so the B4–B6 failures below are newly *observed*, not shown to be new regressions; each was traced to a cause unrelated to this iteration's changes (see the issues table).
