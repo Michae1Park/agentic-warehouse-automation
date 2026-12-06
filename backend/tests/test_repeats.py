@@ -9,7 +9,8 @@ READ = ("inspect_stock", '{"sku": "SKU-1001"}')
 
 
 @pytest.fixture(autouse=True)
-def fresh():
+def fresh(monkeypatch):
+    monkeypatch.setattr(settings, "harness_repeat_guard", True)
     repeats.forget(CONVERSATION)
 
 
