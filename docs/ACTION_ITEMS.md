@@ -7,7 +7,7 @@ This is the working checklist for the project: the open work is finishing the Sh
 The current goal is to finish the Shift Benchmark wrap-up on `benchmark-v1.2` without adding a solver: run the remaining experiments, iterate on the agent misses that run 4 found, and report what still fails as limitations ([results so far](evaluation.md#current-standing)).
 
 **Wrap-up experiments**
-- [ ] **Case study data:** before-changes agent (`b618d84`) on `benchmark-v1.1`, 10 short cases × seeds 0–9, as the before point for run 4 (decided 2026-12-06: v1.1, not v1.2, to match run 4); failure-class tagging per stage; sampling params for appendix A; optional: long cases × 10 seeds, Shift Benchmark harness ablation
+- [ ] **Case study data:** ~~before-changes sweep~~ done 2026-12-07 (run 6: 18/100, `B1` 27/100); failure-class tagging per stage; sampling params for appendix A; optional: long cases × 10 seeds, Shift Benchmark harness ablation
 - [ ] **Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H5 ablation on v1.2 (run 4 = final config); decide seeds/budget
 - [ ] **Full sweep:** run the agent × 12 cases × 10 seeds; run 4 covers the short cases, the long cases are still missing; results → `docs/evaluation.md`
 - [ ] **Iterate:** fix the agent where it fails; anything still failing → Limitations

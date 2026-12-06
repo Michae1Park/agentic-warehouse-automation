@@ -196,7 +196,7 @@ Each stage fixed one class of failure, and the table puts all of them on the sam
 | 1. No harness | `stress_xl` | 10 | 1/10 | 3/10 | 7/10 | 7/10 | 9/10 | 10/10 | 4/10 | 101 | — |
 | 2. Harness (H1–H5) | `stress_xl` | 10 | 1/10 | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 | 5/10 | 171 | — |
 | 2. Harness, before priority fixes | Shift, seed 0 | 10 | 1/10 | 1/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 50 | 0.85 M |
-| 2. Harness, before priority fixes | Shift, seeds 0–9 | 100 | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| 2. Harness, before priority fixes | Shift, seeds 0–9 | 100 | 18/100 | 27/100 | 100/100 | 100/100 | 96/100 | 88/100 | 94/100 | 60 | 0.98 M |
 | 3. After priority fixes | Shift, seeds 0–9 | 100 | 37/100 | 58/100 | 98/100 | 99/100 | 93/100 | 89/100 | 91/100 | 65 | 1.02 M |
 
 The TBD row runs the agent from before the priority fixes on the same 10 short cases and 10 seeds as stage 3. It replaces the seed-0 comparison as the "before" point for stage 3.
@@ -297,7 +297,7 @@ Every Shift Benchmark run used the same model server process and configuration.
 | Stages 1–2 (`stress_xl`, ablation, thinking, solver) | Evaluation v1 | 1 × 10 (ablation arms × 5) | `archive/eval_v1/` |
 | Stage 2 on Shift, seed 0 (run 2) | `benchmark-v1` | 10 × 1 | `eval/results/benchmark_run2/` |
 | Long cases, before fixes | `benchmark-v1.1` | 2 × 1 | `eval/results/benchmark_long_v1.1/` |
-| Stage 2 on Shift, seeds 0–9 | TBD | 10 × 10 | TBD |
+| Stage 2 on Shift, seeds 0–9 | `b618d84` on `benchmark-v1.1` | 10 × 10 | `eval/results/benchmark_before/` |
 | Stage 3 (run 4) | `df8c159` | 10 × 10 | `eval/results/benchmark_run4/` |
 | B1 iteration on `rush-order` | `042b5d8` → `df8c159` | 1 × 1–3 | `eval/results/benchmark/`, `benchmark_run3/`, `followthrough_check/` |
 

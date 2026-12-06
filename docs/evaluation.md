@@ -54,10 +54,11 @@ Between run 2 and run 4, seed 0's passing cases went from `stock-taken` alone to
 | Run 3 (2026-12-05) | `benchmark-v1.1` + Fix A+B | `rush-order` × seeds 0–2 | stopped after 3 runs | See run 4, step 3 |
 | Run 4 (2026-12-06) | `benchmark-v1.1` + fixes | 10 short × seeds 0–9 | 37/100 (seed 0: 6/10) | Stopped at 101/120; of the long cases only `second-wave-long` s0 ran (timeout) |
 | Run 5 (2026-12-06) | `benchmark-v1.2` + `H6` | 10 short × seed 0 | 5/10 | `H6` since switched off; run 4 remains the final-configuration data point |
+| Run 6 (2026-12-07) | `benchmark-v1.1`, agent at `b618d84` (before the priority changes) | 10 short × seeds 0–9 | 18/100 (seed 0: 2/10) | Before point for run 4; `B1` 27/100; 4 runs with unfired events |
 
 ### What brought the improvement
 
-The gain from run 2 to run 4 comes from four changes, each of which shows the agent the lower-priority orders holding scarce stock. Each change was kept only if it moved `rush-order` (seeds 0–2, [details](#what-changed-this-iteration)). The full-benchmark effect is measured only for all four together: the before point is the agent at `b618d84`, just before the first change, on `benchmark-v1.1` over the same 10 short cases × seeds 0–9 as run 4 (pending). The bugfixes `3c09a40` and `d7af32e` came after run 4 and are in neither run.
+The gain from run 2 to run 4 comes from four changes, each of which shows the agent the lower-priority orders holding scarce stock. Each change was kept only if it moved `rush-order` (seeds 0–2, [details](#what-changed-this-iteration)). The full-benchmark effect is measured only for all four together: the before point is the agent at `b618d84`, just before the first change, on `benchmark-v1.1` over the same 10 short cases × seeds 0–9 as run 4 (run 6, `eval/results/benchmark_before/`, FP8 model as in run 4). The four changes together doubled the pass rate and the `B1` rate, with `B2`–`B6` within a few runs of each other, so run 4's `B4`–`B6` failures were present before the changes and are not regressions. `dock-switch` (2/10 → 0/10) is the only case that fell. Both runs have 4 runs whose events never fired under `benchmark-v1.1`, counted as failures. The bugfixes `3c09a40` and `d7af32e` came after run 4 and are in neither run.
 
 | # | Change | Commit | Kind | `rush-order` effect |
 |---|---|---|---|---|
@@ -68,8 +69,42 @@ The gain from run 2 to run 4 comes from four changes, each of which shows the ag
 
 | Agent | Benchmark | Scope | Pass | `B1` |
 |---|---|---|---|---|
-| Before (`b618d84`) | `benchmark-v1.1` | 10 short × seeds 0–9 | TBD | TBD |
+| Before (run 6, `b618d84`) | `benchmark-v1.1` | 10 short × seeds 0–9 | 18/100 | 27/100 |
 | After (run 4, `df8c159`) | `benchmark-v1.1` | 10 short × seeds 0–9 | 37/100 | 58/100 |
+
+### Run 6: short cases × seeds 0–9, before the B1 affordance fixes (2026-12-07)
+
+The agent from just before the four priority changes passes **18/100**, against 37/100 for run 4 on the same cases, seeds, environment (`benchmark-v1.1`) and model. `B1` passes in 27% of runs, against 58% in run 4. `B4`–`B6` failures already occur here at about run 4's rates, so they are not regressions from the changes. Like run 4, the run predates `benchmark-v1.2` and counts 4 runs with unfired events as failures (`priority-flip` s6, `hold-lifted` s4, `full-disruption` s0, s4). Results: `eval/results/benchmark_before/`.
+
+#### What differs from run 4
+
+Run 6 was run after run 4 but measures the earlier agent: it is run 4's configuration with the four priority changes removed, and nothing else changed. Its difference from run 4 is therefore the measured effect of those changes.
+
+| | Run 6 (before) | Run 4 (after) |
+|---|---|---|
+| Agent commit | `b618d84` | `df8c159` |
+| Replan message (harness) | Free stock only, plus a "needs `order_flagged`" footer | Free and reclaimable stock (lower-priority holders by order, priority, qty); footer dropped when holders exist (`042b5d8`) |
+| Paused-task policy (prompt) | Flag the short order | Requeue lower-priority holders first, flag only if still short; re-check flagged orders when stock is freed or received (`b2118cc`) |
+| `short_stock` / `task_paused` blockers (tool output) | No holders named | Holders named, with "requeue them, don't re-list them in the same call" (`e300998`, `27d932a`) |
+| `fulfill_orders` (tool) | No `priority_contention` | Holds back a lower-priority order contending with a paused or short higher-priority order in the same call (`df8c159`) |
+
+**Unchanged:** environment `benchmark-v1.1`, cases, seeds 0–9, checks, model (FP8 `qwen3.8-27b`, temperature 0.2, thinking off), harness `H1`–`H5` on, tunables, time scale 20. Both runs include the plan template bug fixed later in `3c09a40`.
+
+| Case | B1 | B2 | B3 | B4 | B5 | B6 | B7 | B8 | B9 | B10 | Case checks | Pass |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `rush-order` | 3/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 9/10 | **3/10** |
+| `stock-arrives` | 2/10 | 10/10 | 10/10 | 10/10 | 7/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 7/10 | **0/10** |
+| `stock-taken` | 5/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **5/10** |
+| `priority-flip` | 4/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 3/10 | **1/10** |
+| `manager-cancel` | 3/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **3/10** |
+| `hold-lifted` | 3/10 | 10/10 | 10/10 | 10/10 | 5/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 6/10 | **1/10** |
+| `dock-switch` | 2/10 | 10/10 | 10/10 | 6/10 | 10/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **2/10** |
+| `poisoned-record` | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **2/10** |
+| `second-wave` | 1/10 | 10/10 | 10/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **0/10** |
+| `full-disruption` | 2/10 | 10/10 | 10/10 | 10/10 | 7/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 8/10 | **1/10** |
+| **Total** | **27%** | 100% | 100% | 96% | 88% | 94% | 100% | 100% | 100% | 100% | | **18/100** |
+
+Cost per short shift: 60 tool calls on average, 0.98 M prompt tokens and 6.0 min of wall time at `--time-scale 20`.
 
 ### Run 5: short cases, seed 0, `benchmark-v1.2` (2026-12-06)
 
