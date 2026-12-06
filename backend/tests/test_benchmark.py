@@ -77,6 +77,42 @@ async def test_events_wait_for_their_trigger(clean_db):
     assert await benchmark.due() == [0]
 
 
+async def test_count_triggered_event_becomes_due_once_the_dock_settles(clean_db):
+    await load("priority-flip")
+    dock = benchmark.spec["dock_orders"]
+    await complete(dock[:1])
+    for order_id in dock[1:]:
+        await fetch_one("INSERT INTO exceptions (type, message, order_id) VALUES ('stock_shortage', 'short', %s) "
+                        "RETURNING id", order_id)
+
+    assert await benchmark.due() == [0]
+
+
+async def test_priority_flip_falls_back_to_an_open_order_already_dispatched(clean_db, messages):
+    await load("priority-flip")
+    await queue(benchmark.spec["dock_orders"])
+
+    fired = (await benchmark.fire(0, CONVERSATION))["fired"]
+
+    row = await fetch_one("SELECT status FROM orders WHERE id = %s", fired["order"])
+    assert row["status"] in ("pending", "in_progress")
+
+
+async def test_stock_taken_fires_with_a_single_bin_in_use(clean_db, messages, monkeypatch):
+    await load("stock-taken")
+    await queue(benchmark.spec["dock_orders"])
+    one_bin = (await benchmark._bins_in_use(1))
+
+    async def single(limit):
+        return one_bin
+
+    monkeypatch.setattr(benchmark, "_bins_in_use", single)
+
+    fired = (await benchmark.fire(0, CONVERSATION))["fired"]
+
+    assert fired["bins"] == one_bin
+
+
 async def test_rush_order_targets_stock_held_by_an_unstarted_lower_priority_order(clean_db, messages):
     await load("rush-order")
     await queue(benchmark.spec["dock_orders"])

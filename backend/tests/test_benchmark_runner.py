@@ -50,3 +50,16 @@ def test_interleaved_runs_are_detected():
     messages = [{"run_id": 1}, {"run_id": 2}, {"run_id": 1}, {"run_id": 3}]
 
     assert runner.interleaved_runs(messages) == [1, 2]
+
+
+def row(case: str, passed: bool, events_fired: bool = True) -> dict:
+    return {"case": case, "passed": passed, "failed": [] if passed else ["B1_priority"], "wall_s": 60,
+            "checks": {"B1_priority": passed, "events_fired": events_fired}, "valid": events_fired,
+            "usage": {"tool_calls": 10, "prompt_tokens": 1000, "completion_tokens": 100}}
+
+
+def test_runs_whose_events_never_fired_are_left_out_of_the_pass_rate():
+    summary = runner.summarize([row("x", True), row("x", False, events_fired=False)])
+
+    assert "| `x` | 1/1 |" in summary
+    assert "| 1 |" in summary
