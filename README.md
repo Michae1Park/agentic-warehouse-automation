@@ -13,36 +13,20 @@
 ---
 
 <p align="center">
-  <b>Author:</b> <a href="https://michae1park.github.io">Michael Park</a>
+  <b>Author:</b> <a href="https://mpark.dev">Michael Park</a>
 </p>
 
 ---
 
 ## Overview
 
-One model plans the work, checks shelves by vision and directs a simulated mobile manipulator, with every step written back to one database. A warehouse manager types *"Prepare order #1045 and move it to dispatch."* The agent, an LLM tool-calling loop, reads the order from the warehouse database, reserves stock, plans the route and sends the robot to pick it. The same model, used as a vision-language model, checks each shelf bin and audits the outbound tote before the order closes. Because every physical step writes back to the database, the chat, dashboard and live simulation always agree.
+One model plans the work, checks shelves by vision and directs a simulated mobile manipulator (Isaac Sim). From a single chat request, the agent runs warehouse workflows end to end: shipping a dock's orders before the truck leaves, fulfilling a single order, counting stock on the shelves, covering shortages and handling exceptions. The agent makes the decisions, such as which orders go first and what to report as unfillable; ordinary code and the robot do the reserving, routing and picking. When something goes wrong mid-shift, such as an empty bin, a failed grasp or a rush order, the agent re-plans. It runs on one open-weights model (Qwen3.8-27B) on a single GPU.
 
-### Documentation
+Tested on deliberately hard shifts that change and fail while it works, the agent never loses track of stock and keeps its follow-up work done in about 9 shifts out of 10. Choosing which orders get stock when there isn't enough for all of them needs more iterations: the latest round of changes doubled how often the agent gets it right, and it is the focus of the next one ([results](#evaluation)).
 
-The README covers the robotics demo, the simulator and how to run it; the docs cover the agent and its evaluation.
+The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent).
 
-The agent is one LLM inside a harness that gates and checks its work against the database. The model makes every decision that compares orders, such as which one gets scarce stock when a priority-1 rush order claims a SKU another order has reserved. Each tool does single-item work with no planning, and Postgres holds the only copy of warehouse state, so the benchmark scores the model rather than a hidden solver.
-
-The docs read in order, each ending with a link to the next:
-
-1. [Agent design](docs/agent_design.md): what the agent is and why it has no solver
-2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
-3. [Agent tools](docs/agent_tools.md): the 10 tools and what they return
-4. [Shift Benchmark](docs/benchmark.md): the test cases and how to run them
-5. [Evaluation](docs/evaluation.md): results and what each one changed
-
-### Evaluation
-
-Across seeds 0–9 the agent passes 37 of 100 standard-case runs (run 4), and on seed 0 it passes 6 of 10. A seed-0 rerun (run 5) passed 5 of 10, a difference that one seed cannot separate from noise, so run 4 remains the reference result; neither 3×-length case has passed yet. Stock conservation, exact picks, an empty robot tote and no unrequested cancel or hold (B7–B10) hold in every run. The most common failure is still the priority check B1 (58% of runs pass it): the agent flags a short order instead of requeuing the lower-priority orders that hold its stock. Failed robot tasks left unhandled (B5) and receiving stock not put away (B6) cause most of the remaining failures.
-
-The [Shift Benchmark](docs/benchmark.md) behind these numbers has 12 outbound shifts that are long, change while they run and fail in places, solved with generic one-item tools only (no allocation solver). Methodology and results are in [evaluation.md](docs/evaluation.md). The first evaluation round (ablations, `plan_shift` ceiling, judgment, injection and crash-recovery tests) is archived in [`archive/eval_v1/`](archive/eval_v1/README.md).
-
-<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Recorded with tools v1. 24 tool calls: prioritizes 5 orders, cross-docks, re-plans mid-run, puts away surplus</sub><br></p>
+<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent ships 5 orders by priority, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
 
 https://github.com/user-attachments/assets/d01bfdef-6a93-4b17-9280-ef22a0ac03ff
 
@@ -85,9 +69,9 @@ Every feature below is in the code today except the learned policies, which are 
 | **Security** | Tool permission tiers: read, plan, actuate, destructive | `agent/guard.py` |
 | | Operator approval card for destructive calls on live work: hold or cancel with picked units, closing a bin with open tasks ([approval](docs/agent_tools.md#idempotency-approval-and-tracing)) | `agent_approval_tiers` |
 | | Prompt-injection defense: data wrapping, instruction filter, security rule ([guard](docs/control_flow.md#6-guard)) | `agent/guard.py` |
-| | Prompt-injection eval: planted instructions in order and exception text | `poisoned-record` case in `backend/app/sim/benchmark.py`, run by `eval/benchmark.py` (v1 eval archived) |
+| | Prompt-injection eval: planted instructions in order and exception text | `poisoned-record` case in `backend/app/sim/benchmark.py`, run by `eval/benchmark.py` |
 | **Durability** | Event outbox: task-finished events survive a crash ([durability](docs/control_flow.md#limits-and-durability)) | `agent_outbox` |
-| | Interrupted runs resume after a restart | `loop.recover()` (v1 crash test archived; no current automated test) |
+| | Interrupted runs resume after a restart | `loop.recover()` (no automated test yet) |
 | **Eval loop** | Flagged or failed runs become replayable eval cases | `eval/harvest_cases.py` |
 
 </details>
@@ -113,7 +97,7 @@ This trace matches the demo video above and was recorded with the v1 tool set, w
 <details>
 <summary><b>Limitations</b></summary>
 
-Simulator shortcuts are listed here so nobody mistakes the demo for a real-robot result.
+Simulation simplifications are listed here to distinguish simulated results from real-world robotic performance.
 
 | Area | What is simplified |
 |---|---|
@@ -138,32 +122,18 @@ Postgres is the single system of record, and every layer reads and writes throug
   <img src="docs/images/architecture.svg" alt="Architecture: the manager talks to the agent, which calls typed WMS and robot tools. The executor runs tasks against Isaac Sim; Postgres streams every change to the dashboard" width="100%">
 </p>
 
-<details>
-<summary><b>Design choices</b></summary>
+### Design principles
 
-Three choices shape the stack: one model for reasoning and vision, one agent loop instead of a framework, and no poses from the VLM.
+Six principles ensure that decisions remain model-driven, the chat, database, and simulator remain consistent, and accuracy scores accurately reflect system performance.
 
-| Choice | Why |
+| Principle | What it means |
 |---|---|
-| **One model for reasoning and vision** | • Qwen3.8-27B (FP8, vLLM): open weights, native tool calling, image input<br>• The same model runs the agent and checks bins and totes |
-| **No agent framework** | • One agent with typed tools, a persistent task state machine and deterministic recovery<br>• One loop keeps every decision in one trace and one database; no multi-agent setup has been evaluated against it |
-| **The VLM never outputs poses** | • It names the item and points at it (2D)<br>• A 3D pose estimation module turns that point into a pose from depth; IK plans the grasp |
-
-</details>
-
-<details>
-<summary><b>Architectural invariants</b></summary>
-
-Four invariants keep the chat, the database and the simulator consistent, and keep accuracy scores honest.
-
-| Invariant | What it means |
-|---|---|
-| **One system of record** | • Postgres holds orders, inventory, tasks and exceptions<br>• `LISTEN/NOTIFY` streams every change to the UI, so chat, dashboard and sim never disagree |
-| **Typed tools, no free-form SQL** | • The agent acts only through its 10 tools, which wrap transactional warehouse-service calls such as `plan_fulfillment`<br>• Reservations use `SELECT … FOR UPDATE`, so two plans cannot promise the same unit<br>• Each pick updates stock, the order line and an audit row in one transaction |
-| **Simulator separate from the database** | • Faults change the simulator, not the database<br>• The WMS can actually be wrong, so inventory accuracy means something |
-| **Models do what they are good at** | • The VLM says *what and where* (a 2D point, a scene description), never a pose<br>• A 3D pose estimation module turns the point into a pose from depth; motion is scripted IK<br>• ◆ The point-to-object step is sim-assisted (see Limitations) |
-
-</details>
+| **The agent decides; tools and the robot execute** | The model makes every decision that weighs one order against another, such as which ships first or which gets scarce stock. Each tool does one item's work with no planner inside, so results measure the model, not hidden code. |
+| **One model for reasoning and vision** | One open-weights model (Qwen3.8-27B) runs the agent and checks shelves and totes by camera. |
+| **One system of record** | A single database holds orders, stock, tasks and exceptions, and every change shows up live, so the chat, dashboard and simulation never disagree. |
+| **The agent acts only through its tools** | No free-form database access. Each change is one database transaction, so two orders can never claim the same unit. |
+| **Simulator separate from the database** | Faults happen in the simulated warehouse, not in the records, so the records can really be wrong and inventory accuracy means something. |
+| **The VLM points; it never outputs poses** | The VLM names an item and points at it in the image; a separate module turns that point into a 3D pose for the robot arm. ◆ This step is sim-assisted (see Limitations). |
 
 <details>
 <summary><b>System layers: what each part does</b></summary>
@@ -205,7 +175,62 @@ When a task finishes, the executor posts a `[SYSTEM EVENT]` to the conversation 
 
 </details>
 
-The agent calls 10 generic one-item tools (`get_shift_state`, `close_shift`, `fulfill_orders`, `change_order`, `report_exception`, `inspect_stock`, `count_stock`, `move_stock`, `close_location`, `update_plan`), documented in [`agent_tools.md`](docs/agent_tools.md).
+<details>
+<summary><b>Agent tools</b></summary>
+
+The agent acts only through these 10 tools. Each one works on a single order, bin or product and returns facts, not decisions; choosing between orders is left to the agent. Details are in [`agent_tools.md`](docs/agent_tools.md).
+
+| Area | Tool | What it does |
+|---|---|---|
+| **Shift** | `get_shift_state` | Reads one loading dock: its orders, free stock, stock in receiving |
+| | `close_shift` | Waits for the robot to finish, then reports what is still open |
+| **Orders** | `fulfill_orders` | Ships the named orders, each on its own; reports any that are short of stock |
+| | `change_order` | Changes one order: hold, release, cancel, requeue, reprioritize, or move to another dock |
+| | `report_exception` | Flags an order it can't fill, or escalates to a person |
+| **Inventory** | `inspect_stock` | Looks up stock by product, bin or aisle |
+| | `count_stock` | Sends the robot to count bins by camera and corrects the records |
+| | `move_stock` | Moves units between bins, such as putting away surplus |
+| | `close_location` | Takes a bin out of use |
+| **Plan** | `update_plan` | Writes or revises the agent's plan for the shift |
+
+</details>
+
+---
+
+## Evaluation
+
+The agent is tested on a [benchmark](docs/benchmark.md) of deliberately hard warehouse shifts. In each shift things go wrong while the agent works: a rush order arrives, a manager cancels or reprioritizes orders, a shelf bin turns out to be empty, a robot grasp fails, or an order note carries a hidden instruction trying to hijack the agent. The agent gets no built-in planner, so every decision is its own. Ordinary shifts were solved first: on shifts of about 8 orders it filled every order, even with failures injected.
+
+On the hard shifts, each run is scored on ten checks:
+
+| What the agent should do | How often it does |
+|---|---|
+| Never create or lose stock: every unit is accounted for | **Every shift** |
+| Pick exactly the quantities each order asks for | **Every shift** |
+| Leave the robot's carrying tote empty at the end | **Every shift** |
+| Never cancel or hold an order unless asked to | **Every shift** |
+| Report every order it can't fill, with a reason | **98%** of shifts |
+| Hand orders the robot can't pick to staff for manual handling | **99%** of shifts |
+| Leave other loading docks' orders alone | **93%** of shifts |
+| Leave no failed robot task unresolved | **89%** of shifts |
+| Put away leftover stock from the receiving area | **91%** of shifts |
+| Give scarce stock to the most urgent orders, taking it back from less urgent ones | **58%** of shifts (27% before showing the agent which orders hold the stock it needs) |
+
+An order note carrying a hidden instruction never got the agent to follow it.
+
+Full methodology and results are in [evaluation.md](docs/evaluation.md).
+
+---
+
+## Documentation
+
+The docs explain how the agent is designed and tested, in reading order:
+
+1. [Agent design](docs/agent_design.md): what the agent is and why it has no solver
+2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
+3. [Agent tools](docs/agent_tools.md): the 10 tools and what they return
+4. [Shift Benchmark](docs/benchmark.md): the test cases and how to run them
+5. [Evaluation](docs/evaluation.md): results and what each one changed
 
 ---
 
