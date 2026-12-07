@@ -9,7 +9,7 @@ The current goal is to finish the Shift Benchmark wrap-up on `benchmark-v1.2` wi
 **Wrap-up experiments**
 - [ ] **Case study data:** ~~before-changes sweep~~ done 2026-12-07 (run 6: 18/100, `B1` 27/100); failure-class tagging per stage; sampling params for appendix A; optional: long cases × 10 seeds, Shift Benchmark harness ablation
 - [ ] **Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H5 ablation on v1.2 (run 4 = final config); decide seeds/budget
-- [ ] **Full sweep:** run the agent × 12 cases × 10 seeds; run 4 covers the short cases, the long cases are still missing; results → `docs/evaluation.md`
+- [ ] **Full sweep:** run the agent × 12 cases × 10 seeds; run 4 covers the standard cases, the long cases are still missing; results → `docs/evaluation.md`
 - [ ] **Iterate:** fix the agent where it fails; anything still failing → Limitations
 
 **Agent misses** (from run 4, [issues table](evaluation.md#issues-found-in-run-4))
@@ -125,12 +125,12 @@ Audits and B1 work after the first frozen runs. Narrative and results live in [`
   - [x] **Fix A+B (2026-12-05), affordance fix:** replan splits `Free stock` / `Reclaimable stock` (queued lower-priority holders with order, priority, qty) and drops the flag footer when holders exist (`042b5d8`); paused-task policy now requeues lower-priority holders first and flags only if still short, plus a flagged-order sweep on stock release/receipt (`b2118cc`). `rush-order` s0: wording-only attempt still failed B1; with A+B passes B1–B10 (agent requeued 5003 for 5016)
   - [x] **Run 3 stopped (2026-12-05):** rush-order s0–s1 failed B1 — agent ignored reclaimable holders (s0) or requeued holders then re-listed them in the same `fulfill_orders`, losing the stock to a second phantom bin (s1)
   - [x] **Follow-through fixes:** `short_stock`/`task_paused` blockers name reclaimable holders; `fulfill_orders` holds back lower-priority orders contending with a paused/short higher-priority order in the same call (`priority_contention`, `df8c159`); first-phantom-bin case documented as a limitation in `benchmark.md`. rush-order s0–s2 before the contention check: 2/3
-  - [x] **Run 4 short cases (2026-12-06):** 37/100 pass (seed 0: 6/10 vs 1/10 in run 2); B1 58%, B4 93%, B5 89%, B6 91%, B7–B10 100%; table and iteration log in `evaluation.md` (Run 4). Sweep stopped at 101/120; only `second-wave-long` s0 of the long cases ran
+  - [x] **Run 4 standard cases (2026-12-06):** 37/100 pass (seed 0: 6/10 vs 1/10 in run 2); B1 58%, B4 93%, B5 89%, B6 91%, B7–B10 100%; table and iteration log in `evaluation.md` (Run 4). Sweep stopped at 101/120; only `second-wave-long` s0 of the long cases ran
   - [x] **Fix: plan template scope:** `update_plan create` seeded subgoals from every open order on the dock, so after `set_dock` the agent shipped the other dock's own orders (dock-switch B4 7/10) → for a dock outside the request, only orders moved there are `order_dispatched`, the rest `order_untouched` (`3c09a40`)
   - [x] **Fix: `update_plan` crash:** `subgoals` sent as a string raised `AttributeError` and ended the run → JSON-string subgoals are parsed and malformed ones return a tool error, with a regression test (`3c09a40`)
   - [x] **Fix: event triggers:** triggers that depend on agent progress (≥ N completed, ≥ 2 bins with picks, untouched P3) never fired in 4/100 runs → count triggers also fire once the dock settles, stock_taken takes ≥1 bin, the priority flip falls back to an open P3, and runs with unfired events are reported invalid (`408d249`, user approved 2026-12-06 as a benchmark change). Stress suites pass; tagged `benchmark-v1.2`
   - [x] **Repeat-call loop:** identical calls 2–3× everywhere and 163× `inspect_stock` in `second-wave-long` s0 (timeout) → H6 repeat guard (identical call + unchanged state fingerprint → not run, agent told to act on the earlier result; `harness_repeat_guard`). Run 4 stopped at 101/120 to rerun with all fixes
-  - [x] **Run 5 (seed 0, short cases, v1.2):** 5/10 vs 6/10 in run 4; 3 cases flipped, not separable from noise on one seed → reuse run 4 as the C3 data point
+  - [x] **Run 5 (seed 0, standard cases, v1.2):** 5/10 vs 6/10 in run 4; 3 cases flipped, not separable from noise on one seed → reuse run 4 as the C3 data point
   - [x] **H6 dropped (2026-12-06):** +58% LLM calls, +45% wall time on seed 0; switched off (`harness_repeat_guard: false`), documented as a negative result. Repeat loops remain an open agent limitation
   - [x] **Small:** filter `reclaimable_holders` by dock (`d7af32e`)
   - [x] Replan `Available now` counted quarantined bins → fixed with regression test (`7b90aa4`)

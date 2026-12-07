@@ -163,7 +163,7 @@ The lesson from rows 1 and 2 shaped the rest: wording alone did not change behav
 
 ### Results
 
-With all five changes, the 10 short cases passed **37 of 100** runs across seeds 0–9 (95% Wilson interval 28–47%). On seed 0, 6 of 10 cases passed, up from 1 of 10.
+With all five changes, the 10 standard cases passed **37 of 100** runs across seeds 0–9 (95% Wilson interval 28–47%). On seed 0, 6 of 10 cases passed, up from 1 of 10.
 
 | Case | B1 | B4 | B5 | B6 | Case checks | Pass |
 |---|---|---|---|---|---|---|
@@ -185,7 +185,7 @@ B2, B3 and B7–B10 (flagging, manual orders, conservation, exact picks, tote, n
 
 The agent became more aggressive about priority, which is the behavior we asked for, and the new activity surfaced follow-through failures that the harness had previously kept at 100%. That trade-off is the honest summary of stage 3.
 
-**Cost.** A short shift averaged 65 tool calls, 65 model calls over 18 agent runs, 1.02 M prompt tokens and 6.8 k completion tokens, and 6.6 minutes of wall time at 20× simulated speed. Prompt tokens outnumber completion tokens about 150 to 1 because every call resends the plan and history; vLLM's prefix cache served 87% of prompt tokens from cache over the server's lifetime. Passing runs used fewer tool calls on average (57) than failing ones (70).
+**Cost.** A standard shift averaged 65 tool calls, 65 model calls over 18 agent runs, 1.02 M prompt tokens and 6.8 k completion tokens, and 6.6 minutes of wall time at 20× simulated speed. Prompt tokens outnumber completion tokens about 150 to 1 because every call resends the plan and history; vLLM's prefix cache served 87% of prompt tokens from cache over the server's lifetime. Passing runs used fewer tool calls on average (57) than failing ones (70).
 
 ### Progression across stages
 
@@ -199,7 +199,7 @@ Each stage fixed one class of failure, and the table puts all of them on the sam
 | 2. Harness, before priority fixes | Shift, seeds 0–9 | 100 | 18/100 | 27/100 | 100/100 | 100/100 | 96/100 | 88/100 | 94/100 | 60 | 0.98 M |
 | 3. After priority fixes | Shift, seeds 0–9 | 100 | 37/100 | 58/100 | 98/100 | 99/100 | 93/100 | 89/100 | 91/100 | 65 | 1.02 M |
 
-The TBD row runs the agent from before the priority fixes on the same 10 short cases and 10 seeds as stage 3. It replaces the seed-0 comparison as the "before" point for stage 3.
+The TBD row runs the agent from before the priority fixes on the same 10 standard cases and 10 seeds as stage 3. It replaces the seed-0 comparison as the "before" point for stage 3.
 
 ### How failures shifted
 

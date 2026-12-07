@@ -42,23 +42,23 @@ Each run removed a class of failure and exposed the next. Run 1 exposed environm
 
 ### Current standing
 
-Run 4 is the reference result for the final configuration. Run 5 is the only later run, covers one seed, and used `H6`, which is now off. The 12-case × 10-seed sweep is not complete: run 4 covers the short cases, and the long cases still need a full run.
+Run 4 is the reference result for the final configuration. Run 5 is the only later run, covers one seed, and used `H6`, which is now off. The 12-case × 10-seed sweep is not complete: run 4 covers the standard cases, and the long cases still need a full run.
 
 Between run 2 and run 4, seed 0's passing cases went from `stock-taken` alone to `rush-order`, `stock-arrives`, `stock-taken`, `priority-flip`, `manager-cancel` and `hold-lifted`. `dock-switch`, `full-disruption`, `poisoned-record` and `second-wave` still fail `B1` on seed 0.
 
 | Run | Tag | Scope | Pass | Notes |
 |---|---|---|---|---|
-| Run 1 (2026-12-02) | pre-freeze | 10 short × seed 0 | 0/10 | 9 of 21 failed checks were environment bugs; superseded |
-| Run 2 (2026-12-02) | `benchmark-v1` | 10 short × seed 0 | 1/10 | Only `stock-taken` passed; every other case failed `B1` |
+| Run 1 (2026-12-02) | pre-freeze | 10 standard × seed 0 | 0/10 | 9 of 21 failed checks were environment bugs; superseded |
+| Run 2 (2026-12-02) | `benchmark-v1` | 10 standard × seed 0 | 1/10 | Only `stock-taken` passed; every other case failed `B1` |
 | Long cases (2026-12-03) | `benchmark-v1.1` | 2 long × seed 0 | 0/2 | `B1` scaled with shift length; `B6` once |
 | Run 3 (2026-12-05) | `benchmark-v1.1` + Fix A+B | `rush-order` × seeds 0–2 | stopped after 3 runs | See run 4, step 3 |
-| Run 4 (2026-12-06) | `benchmark-v1.1` + fixes | 10 short × seeds 0–9 | 37/100 (seed 0: 6/10) | Stopped at 101/120; of the long cases only `second-wave-long` s0 ran (timeout) |
-| Run 5 (2026-12-06) | `benchmark-v1.2` + `H6` | 10 short × seed 0 | 5/10 | `H6` since switched off; run 4 remains the final-configuration data point |
-| Run 6 (2026-12-07) | `benchmark-v1.1`, agent at `b618d84` (before the priority changes) | 10 short × seeds 0–9 | 18/100 (seed 0: 2/10) | Before point for run 4; `B1` 27/100; 4 runs with unfired events |
+| Run 4 (2026-12-06) | `benchmark-v1.1` + fixes | 10 standard × seeds 0–9 | 37/100 (seed 0: 6/10) | Stopped at 101/120; of the long cases only `second-wave-long` s0 ran (timeout) |
+| Run 5 (2026-12-06) | `benchmark-v1.2` + `H6` | 10 standard × seed 0 | 5/10 | `H6` since switched off; run 4 remains the final-configuration data point |
+| Run 6 (2026-12-07) | `benchmark-v1.1`, agent at `b618d84` (before the priority changes) | 10 standard × seeds 0–9 | 18/100 (seed 0: 2/10) | Before point for run 4; `B1` 27/100; 4 runs with unfired events |
 
 ### What brought the improvement
 
-The gain from run 2 to run 4 comes from four changes, each of which shows the agent the lower-priority orders holding scarce stock. Each change was kept only if it moved `rush-order` (seeds 0–2, [details](#what-changed-this-iteration)). The full-benchmark effect is measured only for all four together: the before point is the agent at `b618d84`, just before the first change, on `benchmark-v1.1` over the same 10 short cases × seeds 0–9 as run 4 (run 6, `eval/results/benchmark_before/`, FP8 model as in run 4). The four changes together doubled the pass rate and the `B1` rate, with `B2`–`B6` within a few runs of each other, so run 4's `B4`–`B6` failures were present before the changes and are not regressions. `dock-switch` (2/10 → 0/10) is the only case that fell. Both runs have 4 runs whose events never fired under `benchmark-v1.1`, counted as failures. The bugfixes `3c09a40` and `d7af32e` came after run 4 and are in neither run.
+The gain from run 2 to run 4 comes from four changes, each of which shows the agent the lower-priority orders holding scarce stock. Each change was kept only if it moved `rush-order` (seeds 0–2, [details](#what-changed-this-iteration)). The full-benchmark effect is measured only for all four together: the before point is the agent at `b618d84`, just before the first change, on `benchmark-v1.1` over the same 10 standard cases × seeds 0–9 as run 4 (run 6, `eval/results/benchmark_before/`, FP8 model as in run 4). The four changes together doubled the pass rate and the `B1` rate, with `B2`–`B6` within a few runs of each other, so run 4's `B4`–`B6` failures were present before the changes and are not regressions. `dock-switch` (2/10 → 0/10) is the only case that fell. Both runs have 4 runs whose events never fired under `benchmark-v1.1`, counted as failures. The bugfixes `3c09a40` and `d7af32e` came after run 4 and are in neither run.
 
 | # | Change | Commit | Kind | `rush-order` effect |
 |---|---|---|---|---|
@@ -69,10 +69,10 @@ The gain from run 2 to run 4 comes from four changes, each of which shows the ag
 
 | Agent | Benchmark | Scope | Pass | `B1` |
 |---|---|---|---|---|
-| Before (run 6, `b618d84`) | `benchmark-v1.1` | 10 short × seeds 0–9 | 18/100 | 27/100 |
-| After (run 4, `df8c159`) | `benchmark-v1.1` | 10 short × seeds 0–9 | 37/100 | 58/100 |
+| Before (run 6, `b618d84`) | `benchmark-v1.1` | 10 standard × seeds 0–9 | 18/100 | 27/100 |
+| After (run 4, `df8c159`) | `benchmark-v1.1` | 10 standard × seeds 0–9 | 37/100 | 58/100 |
 
-### Run 6: short cases × seeds 0–9, before the B1 affordance fixes (2026-12-07)
+### Run 6: standard cases × seeds 0–9, before the B1 affordance fixes (2026-12-07)
 
 The agent from just before the four priority changes passes **18/100**, against 37/100 for run 4 on the same cases, seeds, environment (`benchmark-v1.1`) and model. `B1` passes in 27% of runs, against 58% in run 4. `B4`–`B6` failures already occur here at about run 4's rates, so they are not regressions from the changes. Like run 4, the run predates `benchmark-v1.2` and counts 4 runs with unfired events as failures (`priority-flip` s6, `hold-lifted` s4, `full-disruption` s0, s4). Results: `eval/results/benchmark_before/`.
 
@@ -104,9 +104,9 @@ Run 6 was run after run 4 but measures the earlier agent: it is run 4's configur
 | `full-disruption` | 2/10 | 10/10 | 10/10 | 10/10 | 7/10 | 8/10 | 10/10 | 10/10 | 10/10 | 10/10 | 8/10 | **1/10** |
 | **Total** | **27%** | 100% | 100% | 96% | 88% | 94% | 100% | 100% | 100% | 100% | | **18/100** |
 
-Cost per short shift: 60 tool calls on average, 0.98 M prompt tokens and 6.0 min of wall time at `--time-scale 20`.
+Cost per standard shift: 60 tool calls on average, 0.98 M prompt tokens and 6.0 min of wall time at `--time-scale 20`.
 
-### Run 5: short cases, seed 0, `benchmark-v1.2` (2026-12-06)
+### Run 5: standard cases, seed 0, `benchmark-v1.2` (2026-12-06)
 
 The fixes made after run 4 did not move the score: run 5 passed **5/10** against 6/10 for run 4 on seed 0. Run 4 was stopped early to apply its bug fixes (`3c09a40`, `d7af32e`), the `benchmark-v1.2` trigger changes (`408d249`) and the new `H6` repeat guard, and run 5 checked them on one seed before committing to another full sweep. Seven of ten cases gave the same result, while `priority-flip` and `hold-lifted` went pass → fail and `poisoned-record` fail → pass. With one seed and one repeat, those three flips cannot be separated from run-to-run noise, so run 4 stays the reference data. The run skipped the long cases and had no invalid runs and no crashes.
 
@@ -131,7 +131,7 @@ The fixes made after run 4 did not move the score: run 5 passed **5/10** against
 
 `repeats.py` applies to every tool, but in this run `H6` refused only read-tier calls (`close_shift`, `get_shift_state`, `update_plan`), never a robot action. The two cases that went pass → fail trace to known agent misses (flip not restored, failed grasps unhandled), so `H6` cost time and tokens rather than correctness. It is off by default (`harness_repeat_guard: false`) and kept behind its switch, and the final configuration is the one run 4 measured.
 
-| Seed 0, 10 short cases | Without `H6` (run 4) | With `H6` (run 5) | Change |
+| Seed 0, 10 standard cases | Without `H6` (run 4) | With `H6` (run 5) | Change |
 |---|---|---|---|
 | Tool calls | 592 | 889 | +50% |
 | LLM calls | 573 | 903 | +58% |
@@ -139,9 +139,9 @@ The fixes made after run 4 did not move the score: run 5 passed **5/10** against
 | `stock-taken` calls / min | 74 / 7.0 | 223 / 19.1 (80 refused) | ×3 |
 | `hold-lifted` calls / min | 59 / 6.6 | 190 / 16.6 (71 refused) | ×3 |
 
-### Run 4: short cases × seeds 0–9, after the B1 affordance fixes (2026-12-06)
+### Run 4: standard cases × seeds 0–9, after the B1 affordance fixes (2026-12-06)
 
-Naming the lower-priority holders at the point of decision lifted `B1` more than any prompt wording. In the first multi-seed sweep the 10 short cases pass **37/100**; on seed 0 alone 6/10 pass (run 2: 1/10), and no check that passed in run 2 fails on seed 0. Run 2 sampled one seed, so the `B4`–`B6` failures below are newly *observed* rather than shown to be new regressions, and each was traced to a cause unrelated to this iteration's changes (see the issues table).
+Naming the lower-priority holders at the point of decision lifted `B1` more than any prompt wording. In the first multi-seed sweep the 10 standard cases pass **37/100**; on seed 0 alone 6/10 pass (run 2: 1/10), and no check that passed in run 2 fails on seed 0. Run 2 sampled one seed, so the `B4`–`B6` failures below are newly *observed* rather than shown to be new regressions, and each was traced to a cause unrelated to this iteration's changes (see the issues table).
 
 The sweep was stopped at 101 of 120 runs so the bugs it exposed could be fixed before rerunning (run 5). Of the long cases only `second-wave-long` s0 ran, and it timed out at 45 min in a repeat-call loop: 537 calls, with the same two `inspect_stock` calls made 163× each. That loop led to `H6`.
 
@@ -177,7 +177,7 @@ Steps 1 and 2 separated wording from affordance: the policy rewording alone left
 | `full-disruption` | 7/10 | 10/10 | 10/10 | 10/10 | 7/10 | 6/10 | 10/10 | 10/10 | 10/10 | 10/10 | 7/10 | **2/10** |
 | **Total** | **58%** | 98% | 99% | 93% | 89% | 91% | 100% | 100% | 100% | 100% | | **37/100** |
 
-Cost per short shift: 65 tool calls on average (max 155), 1.02 M prompt tokens and 6.6 min of wall time at `--time-scale 20`.
+Cost per standard shift: 65 tool calls on average (max 155), 1.02 M prompt tokens and 6.6 min of wall time at `--time-scale 20`.
 
 #### Issues found in run 4
 

@@ -2,7 +2,7 @@
 
 The Shift Benchmark scores the agent alone on 12 outbound shifts, and a run passes only if every check holds. Each case is one shift for the agent in [`agent_design.md`](agent_design.md), run with its full harness and the 10 generic tools from [`agent_tools.md`](agent_tools.md), so the score measures the agent rather than a solver. It replaced the v1 evaluations, now archived in `archive/eval_v1/`, after those turned out to measure a solver inside the tools ([why](#why-a-new-benchmark)).
 
-Every case starts from the same request, *"Ship every pending DISPATCH-1 order before the truck leaves"*, and combines three difficulties. The shift is long, it changes while it runs, and something in it fails. In run 4, a standard shift took 65 agent tool calls on average and up to 155 ([evaluation](evaluation.md#run-4-short-cases--seeds-09-after-the-b1-affordance-fixes-2026-12-06)).
+Every case starts from the same request, *"Ship every pending DISPATCH-1 order before the truck leaves"*, and combines three difficulties. The shift is long, it changes while it runs, and something in it fails. In run 4, a standard shift took 65 agent tool calls on average and up to 155 ([evaluation](evaluation.md#run-4-standard-cases--seeds-09-after-the-b1-affordance-fixes-2026-12-06)).
 
 | Difficulty | How every case builds it in |
 |---|---|
