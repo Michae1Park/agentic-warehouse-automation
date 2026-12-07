@@ -6,6 +6,16 @@ A shift is usually several runs that share one plan. The first run inspects the 
 
 ## Run sequence
 
+Each run repeats one loop, and each step of it has one owner:
+
+| Step | Owner |
+|---|---|
+| Know the goal | Harness, through the plan and its subgoals |
+| Know what is done | Postgres |
+| Decide the next step | Model |
+| Execute and observe | Tools and executor |
+| Continue, revise or recover | Harness, through verification and replanning |
+
 Every run passes through the same seven steps, and only the final review decides whether it ends. `▶ DB` marks a write and `◀ DB` a read.
 
 ```
@@ -206,9 +216,9 @@ The agent cannot finish with a failing check unless it says why. Auto-close keep
 | Final review (first) | Model stops calling tools, no robot work in flight | Lists every failing subgoal as `[HARNESS REVIEW]`; the agent must close or explain each |
 | Final review (second) | Model stops again with failures left | Each failure becomes an `unresolved_subgoal` exception and is marked failed; the run ends |
 
-## 5. Memory and context
+## 5. Context management
 
-The agent has no memory across shifts, by design: the warehouse changes too much between shifts for past episodes to be reliable, and the database already holds the current truth. Within a conversation every message is stored in Postgres and reloaded per run, and replans, reviews, compactions and unresolved items are logged to `agent_harness_events` for the trace.
+Every run reloads the conversation from Postgres, so the context grows across runs and only compaction shrinks it. Why the agent keeps no memory across shifts, and where each kind of state lives, is in the [state model](agent_design.md#state-model). Replans, reviews, compactions and unresolved items are logged to `agent_harness_events` for the trace.
 
 Compaction has never fired in a Shift Benchmark run. Every run reloads the whole conversation since the last compaction, so splitting a shift into many runs does not reset the context, yet even the 3×-length cases stayed under the ~26.2k-token threshold (0.8 × 32,768) and logged no compaction event ([results](evaluation.md#long-cases-seed-0-benchmark-v11-2026-12-03)). The archived v1 evaluation did exercise it, by forcing compaction at 12k tokens. To exercise it on the current benchmark, `eval/tunables/compaction-12k.yaml` lowers the threshold the same way ([limits](#limits-and-durability)).
 
@@ -221,7 +231,16 @@ Manager messages survive compaction only through re-anchoring. When `H2` is on, 
 
 ## 6. Guard
 
-Every call passes the guard, which limits what each tool may do and treats tool output as data, never as instructions. Each tool has a permission tier (read, plan, actuate, destructive; [tool table](agent_tools.md)), and a tool without a tier in `guard.py` defaults to read. Destructive calls may need operator approval ([details](agent_tools.md#idempotency-approval-and-tracing)). Results are wrapped as `{"data": ...}`, and text resembling an instruction is redacted. The security rule appended to the system prompt says only manager messages and system events instruct, and order notes are honored for their own order only.
+Every tool call passes four checks in a fixed order, and the first refusal returns to the model as the call's result. Tiers, approval rules and injection defense are described in [guardrails](agent_design.md#guardrails). This section covers only what happens during a call.
+
+| # | Check | Refuses when | Model sees |
+|---|---|---|---|
+| 1 | Permission | The tool's tier is not in `agent_allowed_tiers` | `permission denied` |
+| 2 | Plan gate | A robot tool is called with no plan, or while `needs_revision` is set | A request to create or revise the plan |
+| 3 | Approval | The call needs approval and the operator denies it or `approval_timeout_s` (300 s) passes | Denied or expired. The prompt says not to retry |
+| 4 | Repeat guard | `H6` is on and the identical call ran with unchanged state (off by default) | The earlier result |
+
+After the tool runs, the result is wrapped as `{"data": ...}` and text resembling an instruction is redacted before it is saved and shown to the model.
 
 ## Worked example
 
@@ -328,7 +347,11 @@ The new run reloads the whole conversation and the same plan, and auto-close mar
 | Postgres | Held the chat, plan, stock, task and steps; the handoff to the executor (`tasks`) and back (`agent_outbox`) |
 | Executor | Claimed task 88, drove the robot step by step, recorded each step, fired the event that started run 2 |
 
-## Run endings
+## Limits and durability
+
+Every run ends with exactly one `stop_reason`, and the limits below decide when a run stops without finishing. A crash loses almost nothing because every step is written to Postgres first.
+
+### Run endings
 
 Every run ends with exactly one `stop_reason`, written to `agent_runs`:
 
@@ -341,11 +364,25 @@ Every run ends with exactly one `stop_reason`, written to `agent_runs`:
 | `cancelled` | The run's task was cancelled before it finished (`asyncio.CancelledError`) |
 | `error` | Internal error; the reply states it |
 
-## Limits and durability
+### Durability
 
 A run survives a backend crash, except for a manager message still waiting in the in-memory inbox (`_inbox` in `loop.py`, [action item](ACTION_ITEMS.md#other-open-items)). Every message, tool call and result is stored in Postgres, and task-finished events are written to `agent_outbox` before delivery, then replayed after a restart. Runs cut off by a restart resume through `loop.recover()`, which marks calls that never returned as interrupted with unknown effect, expires pending approvals and tells the agent to re-check state.
 
 Two defaults changed because of measured failures. `agent_max_iterations` was 40 until one run in the long cases used 91 model calls, so it became 200 ([long cases](evaluation.md#long-cases-seed-0-benchmark-v11-2026-12-03)). `tote_return_attempts` exists because the stress gate found failed move and return tasks leaving units in the robot tote; any failed task now returns what it carries and escalates `tote_stuck` after the configured attempts ([run 1 fixes](evaluation.md#run-1-seed-0-before-the-fixes-2026-12-02)).
+
+## Observed runtime failures
+
+Three failures have been measured in benchmark runs, and only the first is fixed. Each is listed with its evidence, so new failure modes are added here only once a run shows them.
+
+| Failure | Evidence | Status |
+|---|---|---|
+| Run hit the iteration cap | One long-case run used 91 model calls against the old limit of 40 | Fixed: `agent_max_iterations` raised to 200 |
+| Repeat-call loops | Identical calls 2–3× in most cases, and 163 identical `inspect_stock` calls that timed out `second-wave-long` | Open: `H6` made loops longer and is off ([negative result](evaluation.md#negative-result-h6-repeat-guard)) |
+| Short order flagged while a lower-priority order holds its stock | The most common failed check, passing in 58% of run 4 runs | Improved by richer replan messages, still the main failure ([evaluation](evaluation.md#what-brought-the-improvement)) |
+
+Compaction drift has not been observed on the Shift Benchmark because compaction never fired there ([context management](#5-context-management)).
+
+## Settings reference
 
 Every value below is read from `backend/tunables.yaml`. Environment variables override it, and the benchmark can swap in a variant file ([Running it](benchmark.md#running-it)). The file also holds the robot and perception settings (`recovery_enabled`, `route_optimization`, `mock_robot_speed`, `perception_mode`, `grasp_policy`, `push_policy`, `vlm_grounding`), which the Shift Benchmark does not vary.
 
@@ -354,7 +391,7 @@ Every value below is read from `backend/tunables.yaml`. Environment variables ov
 | `agent_max_iterations` | 200 | Model calls per run before `step_limit` (40 until the long cases) |
 | `agent_temperature` | 0.2 | Sampling temperature for agent calls |
 | `llm_thinking`, `llm_thinking_budget` | false, null | Thinking mode and its per-call token cap |
-| `harness_plan` … `harness_auto_close` | true | `H1`–`H5` ([components](agent_design.md#harness-components)) |
+| `harness_plan` … `harness_auto_close` | true | `H1`–`H5` ([components](agent_design.md#harness)) |
 | `harness_repeat_guard` | false | `H6`, off after its [negative result](evaluation.md#negative-result-h6-repeat-guard) |
 | `llm_context_tokens`, `compaction_threshold` | 32768, 0.8 | Compaction starts at 80% of the context |
 | `compaction_tokens` | null (off) | Fixed token threshold that overrides `compaction_threshold`. `eval/tunables/compaction-12k.yaml` sets 12000 to force compaction, which never fired at the 32k default |

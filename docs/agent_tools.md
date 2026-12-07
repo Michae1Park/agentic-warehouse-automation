@@ -1,6 +1,6 @@
 # Agent Tools
 
-The agent has 10 one-item tools in 4 domains, and each returns facts rather than decisions. Every tool acts on one order, bin or SKU and runs the same internal steps in every scenario, so everything that compares orders is left to the agent ([principles](agent_design.md#principles)). Code: `backend/app/agent/tools/`.
+The agent has 10 one-item tools in 4 domains, and each returns facts rather than decisions. Every tool acts on one order, bin or SKU and runs the same internal steps in every scenario, so everything that compares orders is left to the agent ([who owns what](agent_design.md#who-owns-what)). Code: `backend/app/agent/tools/`.
 
 **Tier** in the table below is the guard's permission tier (`TIERS` in `agent/guard.py`). A tool without an explicit tier defaults to read, which is why `close_shift` and `update_plan` are read tools. Parameters are the real schema names; `?` marks an optional one, with its default where it has one.
 

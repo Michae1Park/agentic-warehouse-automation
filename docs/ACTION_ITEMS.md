@@ -30,7 +30,7 @@ These items do not block the benchmark work; the robotics track is paused while 
 - [ ] **MCP:** consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] **Compaction:** test H2 with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] **Triage variance:** don't refill a bin a count just corrected; guard against repeated identical lookups
-- [ ] **Harness ablation:** rerun H1–H5 on benchmark-v1.2, one switch off at a time via `--tunables` ([components](agent_design.md#harness-components)); expect H1 off ≈ no harness, since H3–H5 act on the plan ([dependency](agent_design.md#harness-components)); results → `docs/evaluation.md` (2026-12-05)
+- [ ] **Harness ablation:** rerun H1–H5 on benchmark-v1.2, one switch off at a time via `--tunables` ([components](agent_design.md#harness)); expect H1 off ≈ no harness, since H3–H5 act on the plan ([dependency](agent_design.md#harness)); results → `docs/evaluation.md` (2026-12-05)
 - [ ] **Priority (idea, on hold):** real goal decomposition (state the target end state and allocation first, then derive subgoals with `depends_on` for intermediate states) and smarter context management as a possible B1 fix; today's "decomposition" is only the dock template plus checks (2026-12-05)
 - [ ] **Cost table:** from the next ablation (`eval/cost_report.py`)
 - [ ] **Durable inbox:** manager messages sent during a run sit in memory (`_inbox`, `backend/app/agent/loop.py`) and are lost if the backend crashes before the next iteration; persist them (e.g. through `agent_outbox`) and replay in `recover()` (2026-12-04)
