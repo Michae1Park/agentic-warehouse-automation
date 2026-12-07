@@ -13,16 +13,24 @@ RECEIVING = "STAGING-1"
 OPEN_TASK = ("planned", "queued")
 
 
+async def _full_bins() -> list[str]:
+    rows = await fetch_all("SELECT DISTINCT substring(error FROM ' in ([A-Z0-9-]+)$') AS bin FROM tasks "
+                           "WHERE error LIKE 'bin_full%%' AND finished_at > now() - interval '1 hour'")
+    return [r["bin"] for r in rows if r["bin"]]
+
+
 async def _put_away_bin(sku: str) -> str:
+    full = await _full_bins()
     row = await fetch_one(
         """SELECT i.location_id FROM inventory i JOIN locations l ON l.id = i.location_id
-           WHERE i.sku = %s AND l.kind = 'storage' AND NOT l.quarantined
-           ORDER BY i.quantity DESC, i.location_id LIMIT 1""", sku)
+           WHERE i.sku = %s AND l.kind = 'storage' AND NOT l.quarantined AND i.location_id <> ALL(%s)
+           ORDER BY i.quantity DESC, i.location_id LIMIT 1""", sku, full)
     if row:
         return row["location_id"]
     row = await fetch_one(
-        """SELECT l.id FROM locations l WHERE l.kind = 'storage' AND NOT l.quarantined AND NOT EXISTS (
-               SELECT 1 FROM inventory i WHERE i.location_id = l.id AND i.quantity > 0) ORDER BY l.id LIMIT 1""")
+        """SELECT l.id FROM locations l WHERE l.kind = 'storage' AND NOT l.quarantined AND l.id <> ALL(%s)
+           AND NOT EXISTS (SELECT 1 FROM inventory i WHERE i.location_id = l.id AND i.quantity > 0)
+           ORDER BY l.id LIMIT 1""", full)
     if not row:
         raise WarehouseError(f"no bin to put away {sku}")
     return row["id"]

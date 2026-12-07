@@ -96,8 +96,34 @@ async def count_stock(ctx: ToolContext, location_ids: list[str] | None = None, a
             result.block(bin_id, "robot_fault", task["error"] or "inspection task failed")
         else:
             result.add(bin_id, "pending")
+    misplaced = await _misplaced(task_id)
+    if misplaced:
+        result.extra["misplaced"] = misplaced
     await _settle(result, task)
     return result.envelope()
+
+
+async def _misplaced(task_id: int) -> list[dict]:
+    rows = await fetch_all(
+        """SELECT found.sku, found.location_id AS found_at, home.location_id AS home,
+                  LEAST(found.delta, -home.delta) AS quantity
+           FROM inventory_transactions found JOIN inventory_transactions home
+             ON home.sku = found.sku AND home.location_id <> found.location_id
+            AND home.reason = 'cycle_count' AND home.delta < 0
+            AND home.created_at > now() - interval '8 hours'
+           WHERE found.reason = 'cycle_count' AND found.delta > 0
+             AND found.created_at > now() - interval '8 hours'
+             AND (found.task_id = %s OR home.task_id = %s)
+           ORDER BY found.id, home.id""", task_id, task_id)
+    pairs, used = [], set()
+    for r in rows:
+        found, home = (r["sku"], r["found_at"]), (r["sku"], r["home"])
+        if found in used or home in used:
+            continue
+        used |= {found, home}
+        pairs.append({**r, "fix": f"move_stock(sku={r['sku']}, from_location={r['found_at']}, "
+                                    f"quantity={r['quantity']}, to_location={r['home']})"})
+    return pairs
 
 
 def _move_code(error: str) -> str | None:
@@ -185,7 +211,9 @@ INVENTORY_TOOLS = [
          params({"sku": PRODUCT, "location_id": LOCATION, "aisle": {"type": "string"}}), inspect_stock),
     Tool("count_stock",
          "Cycle-count bins with the robot and correct the records. Give location_ids or an aisle. Returns one item per "
-         "bin with the corrections made (SKU: +/- units). Safe to call again while the count runs.",
+         "bin with the corrections made (SKU: +/- units). When a shortfall in one bin matches a surplus of the same SKU "
+         "in another, misplaced lists the pair with its home bin and the move_stock call that returns it. "
+         "Safe to call again while the count runs.",
          params({"location_ids": {"type": "array", "items": {"type": "string"}}, "aisle": {"type": "string"},
                  "timeout_s": TIMEOUT_S}), count_stock),
     Tool("move_stock",
