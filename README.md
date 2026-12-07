@@ -122,6 +122,12 @@ Postgres is the single system of record, and every layer reads and writes throug
   <img src="docs/images/architecture.svg" alt="Architecture: the manager talks to the agent, which calls typed WMS and robot tools. The executor runs tasks against Isaac Sim; Postgres streams every change to the dashboard" width="100%">
 </p>
 
+The agent, System 2 in the diagram above, is the focus of this project. A harness around the model keeps it on plan and checks its work; tools and the robot do the mechanical work, and robot events start the agent's next turn.
+
+<p align="center">
+  <img src="docs/images/agent.svg" alt="The agent: the harness takes manager requests, sends plan and state to the model and runs its tool calls; tools read and write the database and queue robot tasks; the executor runs them on the robot, and a finished, paused or failed task starts the next run" width="100%">
+</p>
+
 ### Design principles
 
 Six principles ensure that decisions remain model-driven, the chat, database, and simulator remain consistent, and accuracy scores accurately reflect system performance.
