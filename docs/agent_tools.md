@@ -1,40 +1,33 @@
 # Agent Tools
 
-10 tools in 4 domains, plus the integrations they sit on. Code: `backend/app/agent/tools/`.
+The agent has 10 one-item tools in 4 domains, and each returns facts rather than decisions. Every tool acts on one order, bin or SKU and runs the same internal steps in every scenario, so everything that compares orders is left to the agent ([principles](agent_design.md#principles)). Code: `backend/app/agent/tools/`.
 
-## Design rule
+**Tier** in the table below is the guard's permission tier (`TIERS` in `agent/guard.py`). A tool without an explicit tier defaults to read, which is why `close_shift` and `update_plan` are read tools. Parameters are the real schema names; `?` marks an optional one, with its default where it has one.
 
-A tool may hide fixed internal steps, but it acts on **one order, bin or SKU**, runs the same steps in every scenario, and returns **facts, not decisions**. Everything that compares orders (which ship, who gets scarce stock, what to preempt, flag or put away, when the shift is done) is the agent's job.
+| Domain | Tool | Tier | One task | Internal steps (not exposed) |
+|---|---|---|---|---|
+| Shift | `get_shift_state(dispatch_location)` | read | Read one dock as raw facts: orders (priority, status, lines, picked, notes, flags, task), free stock per SKU, receiving stock, docks | SQL reads |
+| Shift | `close_shift(dispatch_location, timeout_s?=600)` | read | Wait for robot work, then report what is still open; changes nothing | Wait; list paused tasks (`task_paused`), orders neither shipped nor flagged (`unhandled_order`), receiving stock |
+| Orders | `fulfill_orders(dispatch_location, order_ids)` | actuate | Ship each named order, in the order given, each on its own ([one exception](#preemption-and-priority-contention)) | Per order: resume a paused task from other bins, clear a blocked pick, or reserve → dispatch; `short_stock` if it cannot be filled. No allocation across orders, no preemption, no flagging |
+| Orders | `change_order(order_id, action, reason, priority?, …)` | destructive | Change one order: `hold`, `release`, `cancel`, `requeue`, `set_priority` (0–3), `set_dock` | Release its tasks, return picked units |
+| Orders | `report_exception(type, message, order_id?)` | plan | Flag an order or escalate to a human | — |
+| Inventory | `inspect_stock(sku? \| location_id? \| aisle?)` | read | Read stock | SQL reads |
+| Inventory | `count_stock(location_ids? \| aisle?, timeout_s?=300)` | actuate | Cycle-count and correct records | Plan inspection, dispatch, wait |
+| Inventory | `move_stock(sku, from_location, quantity, to_location?, timeout_s?=300)` | actuate | Move units (put-away, return misplaced) | Pick target bin, plan relocation, dispatch, wait |
+| Inventory | `close_location(location_id, reason)` | destructive | Quarantine a bin | Release tasks that visit it, return picked units |
+| Plan | `update_plan(action, …)` | read | Write or revise the plan ([decomposition](control_flow.md#1-task-decomposition)) | — (harness) |
 
-Why: tools v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template. It read the whole dock and decided allocation, priority, preemption, flagging and put-away for every order: the answer sheet for the benchmark, and work that grows with the horizon. v3 removed it.
+## Preemption and priority contention
 
-| Version | Shape | Problem |
-|---|---|---|
-| v1 | ~25 micro tools + macro tools, tool graph opened on demand | Too many choices; long call chains |
-| v2 | 10 coarse tools, structured results | Still wrapped the `plan_shift` solver |
-| v3 (current) | 10 generic one-item tools | — |
+Preemption is the agent's job, because `fulfill_orders` never takes stock from another order. To free stock for a higher-priority order, the agent calls `change_order requeue` on the holder: its open tasks are cancelled, its picked units returned and its reservations freed, and the order stays pending.
 
-## Tools
+`priority_contention` is the one sequencing rule `fulfill_orders` enforces, and it chooses no allocation. A lower-priority order is held back when a higher-priority order in the same call shares one of its SKUs and is either paused on missing stock at call time, wherever it appears in the list, or came back `short_stock` earlier in the call. The held order stays out of this call, and the agent can list it again once the higher-priority order ships or is flagged.
 
-| Domain | Tool | One task | Internal steps (not exposed) |
-|---|---|---|---|
-| Shift | `get_shift_state(dock)` | Read one dock as raw facts: orders (priority, status, lines, picked, notes, flags, task), free stock per SKU, receiving stock, docks | SQL reads |
-| Shift | `close_shift(dock, timeout_s?)` | Wait for robot work, then report what is still open; changes nothing | wait; list paused tasks (`task_paused`), orders neither shipped nor flagged (`unhandled_order`), receiving stock |
-| Orders | `fulfill_orders(dock, order_ids)` | Ship each named order, in the order given, independently | per order: resume a paused task from other bins, clear a blocked pick, or reserve → dispatch; `short_stock` if it cannot be filled. No allocation across orders, no preemption, no flagging |
-| Orders | `change_order(order_id, action, reason, …)` | Change one order: hold, release, cancel, requeue, set_priority, set_dock | release its tasks, return picked units |
-| Orders | `report_exception(type, message, order_id?)` | Flag an order or escalate to a human | — |
-| Inventory | `inspect_stock(sku \| location \| aisle)` | Read stock | SQL reads |
-| Inventory | `count_stock(location_ids \| aisle, timeout_s?)` | Cycle-count and correct records | plan inspection, dispatch, wait |
-| Inventory | `move_stock(sku, from, qty, to?, timeout_s?)` | Move units (put-away, return misplaced) | pick target bin, plan relocation, dispatch, wait |
-| Inventory | `close_location(location_id, reason)` | Quarantine a bin | release tasks that visit it, return picked units |
-| Plan | `update_plan(action, …)` | Write or revise the plan | — (harness) |
+The rule exists because of run 3. The agent requeued the lower-priority holders correctly, then listed them again in the same `fulfill_orders` call as the short order; the holders reserved the freed stock, the short order hit a second empty bin, and `B1` failed ([run 4](evaluation.md#what-changed-this-iteration)). The rule cannot catch a higher-priority order's first empty bin found mid-batch, because that order is neither paused nor short when the lower-priority orders are processed ([known simplifications](benchmark.md#known-simplifications)).
 
-- `change_order requeue` is the agent's preemption: it cancels the order's open tasks and returns picked units, and the order stays pending.
-- `update_plan create` with a dock starts from facts only: `order_dispatched` per open order, `order_withheld` per held or cancelled order, `stock_put_away` per SKU in receiving, `order_untouched` for other docks. The agent sets every other check.
-- The replan message lists stock and affected subgoals; it no longer names priority conflicts or the fix.
-- Removed with v3: `plan_shift`, `decide`, `allocate_preview`, the shift closer, stale-shortage withdrawal.
+## Result envelope
 
-## Result envelope (tools that change state)
+Every tool that changes state returns one envelope, where `status` says what to do next and reason codes say why. Items are applied one at a time: every listed item is already applied, and unlisted items were never touched. Side effects (`cancelled_task_ids`, `return_task_ids`, `returned_units`) sit under the item they changed. `close_shift` adds `phases: {robot_wait, leftovers}`, each `done | timeout | pending`. `update_plan` keeps its own schema (`plan_id`, subgoals, validation, `check`), because domain tools never write the plan and `update_plan` never changes the warehouse.
 
 ```json
 { "status": "ok | partial | blocked | timeout | interrupted",
@@ -43,80 +36,61 @@ Why: tools v2 still ran the `plan_shift` solver inside `fulfill_orders`, `close_
   "pending": {"task_ids": [], "blockers": [{"code": "short_stock", "item": 1050, "detail": "SKU-1007 short 2"}]} }
 ```
 
-- Side effects sit under the item they changed (`cancelled_task_ids`, `return_task_ids`, `returned_units`).
-- Items are applied one at a time; every listed item is already applied, unlisted items were never touched.
-- `close_shift` adds `phases: {robot_wait, leftovers}`, each `done | timeout | pending`.
-- `update_plan` keeps its own schema (`plan_id`, subgoals, validation, `check`). Domain tools never write the plan; `update_plan` never changes the warehouse.
-
-## Reason codes
-
-| Code | Meaning | Next step |
-|---|---|---|
-| `short_stock` | Not enough free stock for this order | Free stock from a lower-priority order (`requeue`), wait for stock, or flag |
-| `manual_only` | Line not robot-pickable | Flag |
-| `not_open` | Order on hold, cancelled, completed or missing | Revise the plan |
-| `wrong_dock` | Order belongs to another dock | Revise the plan |
-| `task_running` | The robot is working on it | Wait for the `[SYSTEM EVENT]`, call again |
-| `approval_denied` | Operator refused | Report; never retry |
-| `robot_fault` | Task failed after executor retries | Call again once, then escalate |
-| `no_bin` | No bin to put the units in | Escalate |
-| `bin_quarantined` | Source or target bin is closed | Pick another bin |
-| `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
-| `task_paused` | `close_shift` found a paused task | Resume it with `fulfill_orders`, or requeue the order and flag it (cancel or hold only on the manager's or note's word) |
-| `queue_blocked` | A robot tool timed out because a paused task stops the queue | Resolve the paused task's order (`fulfill_orders`, or requeue and flag), then call again |
-
-## Status → next step
+The harness enforces the status table: `partial` and `blocked` force a replan unless the plan already expects the blocker ([feedback](control_flow.md#3-feedback-replanning)).
 
 | `status` | Meaning | Next step |
 |---|---|---|
 | `ok` | Everything applied | Continue |
 | `partial` | Some items applied, others blocked | Handle each blocker by code |
-| `blocked` | Nothing applied | `update_plan` or `report_exception`; never repeat the same call |
-| `timeout` | Started, still running | Wait for the `[SYSTEM EVENT]` on `pending.task_ids`, or call again |
+| `blocked` | Nothing applied | `update_plan` or `report_exception`; never repeat the call |
+| `timeout` | Started, still running | Wait for the `[SYSTEM EVENT]`, or call again |
 | `interrupted` | A manager message arrived | Handle it, then call again |
 
-The harness enforces it: `partial` or `blocked` sets the plan's `needs_revision` (replacing the hard-coded `STOCK_TOOLS` list), so the next robot action goes through `update_plan`. Blockers the plan already expects are skipped: `short_stock`, `manual_only`, `not_open` or `wrong_dock` on an order whose subgoal is `order_flagged`, `order_withheld` or `order_untouched`.
+Two of the 13 reason codes were reshaped by run failures. `short_stock` and `task_paused` now name the reclaimable holders (`e300998`, `27d932a`): the run 2 trace audit showed that results gave one reserved total without holders or priorities, so the agent saw only free stock or a flag. Holders are lower-priority orders on the same dock whose queued or paused tasks still have pending picks of the SKU (`reclaimable_holders` in `warehouse.py`). `queue_blocked` came from the pre-freeze audit of `second-wave` (2026-12-02), where a paused task stopped the robot queue, `move_stock` returned a bare `timeout`, and the agent retried until the step limit while the runner waited 45 minutes ([run 1 fixes](evaluation.md#run-1-seed-0-before-the-fixes-2026-12-02)).
 
-## Idempotency
+| Code | Meaning | Next step |
+|---|---|---|
+| `short_stock` | Not enough free stock; detail names lower-priority holders (order, priority, qty) | Requeue a holder, wait for stock, or flag. Don't list requeued holders in the same call |
+| `manual_only` | Line not robot-pickable | Flag |
+| `not_open` | Order on hold, cancelled, completed or missing | Revise the plan |
+| `wrong_dock` | Order belongs to another dock | Revise the plan |
+| `task_running` | The robot is working on it | Wait for the event, then call again |
+| `approval_denied` | Operator refused, or the request expired | Report; never retry |
+| `robot_fault` | Task failed after executor retries | Retry once, then escalate |
+| `no_bin` | No bin to put the units in | Escalate |
+| `bin_quarantined` | Source or target bin is closed | Pick another bin |
+| `unhandled_order` | `close_shift` found an open order with no running task and no exception | Ship it or flag it |
+| `task_paused` | `close_shift` found a paused task; detail names reclaimable lower-priority holders | Requeue a holder, resume with `fulfill_orders`, or requeue and flag. Cancel or hold only on the manager's or note's word |
+| `priority_contention` | Held back behind a higher-priority order in the same call ([above](#preemption-and-priority-contention)) | Call again once that order ships or is flagged |
+| `queue_blocked` | A robot tool timed out because a paused task stops the queue | Resolve the paused order, then call again |
 
-| Tool | Calling again |
+## Idempotency, approval and tracing
+
+Every write is safe to repeat, so a retried call reports the state it finds instead of acting twice:
+
+| Tool | On a repeat call |
 |---|---|
-| `fulfill_orders` | Orders in flight are reported, not dispatched again |
+| `fulfill_orders` | Reports orders already in flight instead of dispatching them twice |
 | `close_shift` | Waits again and reports the current state |
-| `count_stock`, `move_stock` | With the same args while a matching task is open, returns that task instead of starting another |
-| `change_order`, `close_location` | No-op `ok` when the order or bin is already in the target state |
+| `count_stock`, `move_stock` | Returns the open task that matches the arguments |
+| `change_order`, `close_location` | Returns a no-op `ok` when the order or bin is already in the target state (`requeue` always acts) |
 
-## Approval
+Only destructive calls on live work need approval. Approval applies to the `destructive` tier (`change_order`, `close_location`) and is decided from the arguments before anything changes: a hold or cancel on an order with picked units, or closing a bin with open pick or stow tasks (`needs_approval` in `guard.py`). An approved call runs once, and a denied or expired one returns `blocked` with `approval_denied` and nothing changed. `fulfill_orders` never needs approval because it cancels nothing. Benchmark runs reset with approval off, since no operator is present to answer the card.
 
-- Checked before anything changes, for the whole call, from the arguments: `change_order` hold/cancel on an order with picked units, and `close_location` on a bin with open tasks. Other calls run without approval.
-- Approval tiers are unchanged (`destructive` = `change_order`, `close_location`); evals keep approval off.
-- Approved: runs once. Denied or expired: `blocked` + `approval_denied`, nothing changed.
-- `fulfill_orders` never needs approval: it cancels nothing.
-
-## Tracing
-
-Each internal step is a child span under the tool span (`Tracer`), with timings and errors. Engineers read the trace; the model reads only the envelope.
+Each internal step is a child span under the tool span (`Tracer`), with timings and errors, stored in `agent_spans`. Engineers read the trace, and the model reads only the envelope.
 
 ## Usage pattern
 
-1. `get_shift_state(dock)` → read orders, notes, free stock.
+A shift follows seven steps, and the agent's failures cluster in three of them. Most often it flags short orders at step 4 instead of requeuing lower-priority holders (`B1`); at step 5 it leaves failed robot tasks unhandled (`B5`); and at step 6 it leaves receiving stock behind (`B6`) ([base checks](benchmark.md#base-checks), [rates](evaluation.md#results)).
+
+1. `get_shift_state(dispatch_location)` → read orders, notes, free stock.
 2. `update_plan create` → subgoals.
-3. `fulfill_orders(dock, [highest priority first …])`.
+3. `fulfill_orders(dispatch_location, [highest priority first …])`.
 4. On `short_stock`: `change_order requeue` a lower-priority holder, wait for stock, or `report_exception`.
 5. React to `[SYSTEM EVENT]`s: re-inspect, `fulfill_orders` again (resumes paused tasks), `count_stock` / `move_stock` for wrong records.
 6. `move_stock` surplus out of receiving.
-7. `close_shift(dock)` → resolve what it lists → final report.
+7. `close_shift(dispatch_location)` → resolve what it lists → final report.
 
-## Integrations
+---
 
-| Integration | Used by | Detail |
-|---|---|---|
-| LLM (vLLM) | Agent loop, compaction | OpenAI-compatible API at `LLM_BASE_URL` (default `localhost:8001/v1`), model `qwen3.8-27b`, optional thinking budget |
-| Postgres | Every tool, harness, executor | Orders, lines, inventory with reservations, locations (quarantine), tasks and steps, exceptions, plans and subgoals, messages, outbox, spans |
-| Warehouse service | Order and inventory tools | `warehouse.py`: `plan_fulfillment` (reserve + route, cross-dock from receiving), `reallocate_missing_stock`, `dispatch_task`, returns; `shift.py`: `requeue_order`, `withdraw_order`, `release_hold`, `set_dock`, `set_priority`, `quarantine`, `_wait` |
-| Task executor | All robot work | `executor.py`: claims queued tasks, runs steps (navigate, pick, place, inspect, stow), retries picks and navigation 3×, pauses on missing stock, records faults, emits task-finished events to the outbox |
-| Robot backend | Executor | `ROBOT_BACKEND=mock` (simulated physical world with fault injection, `sim/world.py`) or Isaac Sim 5.1 (`robot/isaac.py`, `ISAAC_URL`) |
-| Perception (VLM) | Executor steps | `perception.py`: bin identification for counts, tote audit before an order closes, language grounding; same Qwen model with images |
-| Tracing | Loop, tools | Spans in `agent_spans`; optional OpenTelemetry export (`OTEL_ENDPOINT`, Jaeger) |
-| Approvals | Guard | `GET/POST /api/agent/approvals`; approval card in the chat UI; timeout `APPROVAL_TIMEOUT_S` (300 s) |
-| Sim API | Benchmark only | `/api/sim/reset`, `/api/sim/benchmark*` (see [`benchmark.md`](benchmark.md)); never exposed to the agent |
+**Next:** [Shift Benchmark](benchmark.md): how the agent and these tools are tested.

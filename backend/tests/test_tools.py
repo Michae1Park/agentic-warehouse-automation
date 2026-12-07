@@ -9,7 +9,7 @@ from app.agent.tools import TOOLS_BY_NAME, ToolContext, inventory_tools, order_t
 from app.config import settings
 from app.db import fetch_all, fetch_one
 from app.warehouse import WarehouseError
-from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, set_stock
+from support import CONVERSATION, ROBOT, add_order, dispatch, drain, hide, order_status, restock, set_stock
 
 CONTEXT = ToolContext(CONVERSATION, ROBOT)
 
@@ -130,6 +130,52 @@ async def test_fulfill_orders_resumes_a_paused_task_from_other_bins(executor):
     assert item(result, 1)["outcome"] == "resumed"
     assert item(result, 1)["changes"]["task_ids"] == [paused]
     assert await order_status(1) == "completed"
+
+
+async def test_fulfill_orders_holds_back_lower_priority_orders_competing_with_a_paused_one(executor):
+    await set_stock("SKU-1001", {"A-01-1": 1, "B-01-1": 0})
+    hide("A-01-1", "SKU-1001")
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(3, 3, {"SKU-1001": 1})
+    await add_order(4, 3, {"SKU-1002": 1})
+    await set_stock("SKU-1002", {"C-01-1": 1})
+    await dispatch(1)
+    await drain(executor)
+    await restock("B-01-1", "SKU-1001", 3)
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1, 3, 4])
+
+    assert result["status"] == "partial"
+    assert item(result, 1)["outcome"] == "resumed"
+    assert item(result, 3)["outcome"] == "not_started"
+    assert item(result, 4)["outcome"] == "dispatched"
+    assert codes(result) == {3: "priority_contention"}
+    assert not await fetch_one("SELECT id FROM tasks WHERE order_id = 3")
+
+
+async def test_fulfill_orders_holds_back_lower_priority_orders_competing_with_a_short_one(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 1})
+    await add_order(1, 1, {"SKU-1001": 2})
+    await add_order(3, 3, {"SKU-1001": 1})
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1, 3])
+
+    assert codes(result) == {1: "short_stock", 3: "priority_contention"}
+
+
+async def test_short_stock_names_only_holders_on_the_same_dock(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 2})
+    await add_order(3, 3, {"SKU-1001": 1})
+    await add_order(4, 3, {"SKU-1001": 1}, dock="DISPATCH-2")
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [3])
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-2", [4])
+    await add_order(1, 1, {"SKU-1001": 1})
+
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+
+    detail = result["pending"]["blockers"][0]["detail"]
+    assert "order 3 " in detail
+    assert "order 4 " not in detail
 
 
 async def test_fulfill_orders_called_twice_does_not_dispatch_twice(clean_db):
@@ -351,6 +397,18 @@ async def test_unexpected_blocker_forces_a_plan_revision(clean_db):
     assert (await decomposition.active_plan(CONVERSATION))["needs_revision"]
 
 
+async def test_replan_counts_only_pickable_free_stock(clean_db):
+    await set_stock("SKU-1001", {"A-01-1": 3, "A-02-1": 2})
+    await fetch_one("UPDATE locations SET quarantined = true WHERE id = 'A-01-1' RETURNING id")
+    await add_order(1, 1, {"SKU-1001": 3})
+    await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
+    result = await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+
+    hint = await feedback.after_tool(CONVERSATION, "fulfill_orders", "{}", {"result": result})
+
+    assert "Free stock: SKU-1001 2" in hint
+
+
 async def test_expected_blocker_does_not_force_a_revision(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 1})
     await add_order(1, 1, {"SKU-1001": 2})
@@ -376,6 +434,34 @@ async def test_update_plan_create_starts_from_the_dock_orders(clean_db):
     checks = {s["key"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"])}
     assert {k: checks[k] for k in ("o1", "o2", "o3")} == {
         "o1": "order_dispatched", "o2": "order_withheld", "o3": "order_untouched"}
+
+
+async def test_plan_for_a_new_dock_covers_only_orders_moved_there(clean_db):
+    await fetch_one("INSERT INTO agent_runs (conversation_id, user_message) VALUES (%s, %s) RETURNING id",
+                    CONVERSATION, "Ship every pending DISPATCH-1 order before the truck leaves.")
+    await add_order(1, 1, {"SKU-1001": 1})
+    await add_order(7, 2, {"SKU-1001": 1}, dock="DISPATCH-2")
+    await order_tools.change_order(CONTEXT, 1, "set_dock", "trailer left", dispatch_location="DISPATCH-2")
+
+    await decomposition.update_plan(CONTEXT, "create", dispatch_location="DISPATCH-2")
+
+    plan = await decomposition.active_plan(CONVERSATION)
+    checks = {s["key"]: s["check_type"] for s in await decomposition.plan_subgoals(plan["id"])}
+    assert checks["o1"] == "order_dispatched"
+    assert checks["o7"] == "order_untouched"
+
+
+async def test_update_plan_accepts_subgoals_sent_as_a_json_string(clean_db):
+    await decomposition.update_plan(CONTEXT, "create", subgoals='[{"id": "a", "title": "t", "check": "stock_put_away", '
+                                                              '"sku": "SKU-1001"}]')
+
+    assert await decomposition.active_plan(CONVERSATION)
+
+
+@pytest.mark.parametrize("subgoals", ['[{"id": "id": "a"}]', '"text"', '["a"]'])
+async def test_update_plan_rejects_malformed_subgoals_as_a_tool_error(clean_db, subgoals):
+    with pytest.raises(WarehouseError, match="subgoals"):
+        await decomposition.update_plan(CONTEXT, "create", subgoals=subgoals)
 
 
 async def test_plan_template_states_facts_not_allocation(clean_db):

@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     harness_checks: bool
     harness_replan: bool
     harness_auto_close: bool
+    harness_repeat_guard: bool
     llm_model: str
     llm_thinking: bool
     llm_thinking_budget: int | None

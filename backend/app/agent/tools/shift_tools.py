@@ -1,4 +1,4 @@
-from ... import shift
+from ... import shift, warehouse
 from ...db import fetch_all
 from ...warehouse import WarehouseError
 from ..harness import decomposition, verification
@@ -89,7 +89,8 @@ async def close_shift(ctx: ToolContext, dispatch_location: str, timeout_s: int =
                                 "ORDER BY sku", RECEIVING)
     for task in paused:
         result.add(task["order_id"], "paused", "task_paused", task_ids=[task["id"]])
-        result.block(task["order_id"], "task_paused", f"task {task['id']}: {(task['error'] or 'not dispatched')[:120]}")
+        result.block(task["order_id"], "task_paused", f"task {task['id']}: {(task['error'] or 'not dispatched')[:120]}"
+                     + await warehouse.describe_holders(task["order_id"]))
     for order_id in leftovers:
         if order_id not in {t["order_id"] for t in paused}:
             result.add(order_id, "not_shipped_or_flagged", "unhandled_order")

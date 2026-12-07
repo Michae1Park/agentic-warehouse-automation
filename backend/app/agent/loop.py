@@ -15,7 +15,7 @@ from ..db import fetch_all, fetch_one
 from ..shift import Interrupted
 from ..warehouse import WarehouseError
 from . import guard
-from .harness import decomposition, feedback, memory, verification
+from .harness import decomposition, feedback, memory, repeats, verification
 from .tools import TOOL_SCHEMAS, TOOLS_BY_NAME, ToolContext
 from .tools.base import blocked
 from .trace import Tracer
@@ -361,7 +361,13 @@ async def _guarded_call(ctx: ToolContext, run_id: int, tracer: Tracer, span, nam
             span.attributes["blocked"] = f"approval_{decision}"
             return {"result": blocked(name, "approval_denied",
                                       f"operator {decision} this {name} call; nothing changed; do not retry it, report back instead")}
-    return await _call_tool(replace(ctx, tracer=tracer, span=span), name, raw)
+    repeat = await repeats.check(ctx.conversation_id, name, raw)
+    if repeat:
+        span.attributes["blocked"] = "repeat"
+        return repeat
+    outcome = await _call_tool(replace(ctx, tracer=tracer, span=span), name, raw)
+    await repeats.record(ctx.conversation_id, name, raw)
+    return outcome
 
 
 RESUME_MESSAGE = (

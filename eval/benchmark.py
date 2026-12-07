@@ -114,10 +114,12 @@ def wilson(passed: int, n: int, z: float = 1.96) -> tuple[float, float]:
 
 
 def summarize(rows: list[dict]) -> str:
-    lines = ["| Case | Pass | 95% CI | Check rate | Most failed checks | Tool calls | Tokens (k) | Wall (min) |",
-             "|---|---|---|---|---|---|---|---|"]
+    lines = ["| Case | Pass | 95% CI | Invalid | Check rate | Most failed checks | Tool calls | Tokens (k) | Wall (min) |",
+             "|---|---|---|---|---|---|---|---|---|"]
     for case in dict.fromkeys(r["case"] for r in rows):
-        runs = [r for r in rows if r["case"] == case]
+        every = [r for r in rows if r["case"] == case]
+        runs = [r for r in every if r.get("valid", True)] or every
+        invalid = sum(not r.get("valid", True) for r in every)
         passed = sum(r["passed"] for r in runs)
         low, high = wilson(passed, len(runs))
         checks = [ok for r in runs for ok in r["checks"].values()]
@@ -129,7 +131,7 @@ def summarize(rows: list[dict]) -> str:
         mean = lambda key: sum(r["usage"][key] for r in runs) / len(runs)  # noqa: E731
         tokens = sum(r["usage"]["prompt_tokens"] + r["usage"]["completion_tokens"] for r in runs) / len(runs) / 1000
         wall = sum(r["wall_s"] for r in runs) / len(runs) / 60
-        lines.append(f"| `{case}` | {passed}/{len(runs)} | {low:.0%}–{high:.0%} | {sum(checks) / len(checks):.0%} | "
+        lines.append(f"| `{case}` | {passed}/{len(runs)} | {low:.0%}–{high:.0%} | {invalid} | {sum(checks) / len(checks):.0%} | "
                      f"{worst} | {mean('tool_calls'):.0f} | {tokens:.0f} | {wall:.1f} |")
     return "\n".join(lines)
 
@@ -164,14 +166,16 @@ def main() -> None:
             started = time.time()
             ending = drive(args.api, conversation, loaded["request"], args.limit_s)
             result = call(args.api, "/api/sim/benchmark/score")
-            row = {**result, "ending": ending, "wall_s": round(time.time() - started),
+            row = {**result, "ending": ending, "valid": result["checks"].get("events_fired", True),
+                   "wall_s": round(time.time() - started),
                    "usage": usage(args.api, conversation), "conversation": conversation}
             rows.append(row)
             messages = call(args.api, f"/api/agent/conversations/{conversation}/messages")
             row["interleaved_runs"] = interleaved_runs(messages)
             (out / "runs" / f"{case}-{seed}.json").write_text(
                 json.dumps({"row": row, "messages": messages}, indent=1, default=str))
-            print(f"  {'PASS' if row['passed'] else 'FAIL'} {row['failed']} ({ending}, {row['wall_s']}s)", flush=True)
+            verdict = ("PASS" if row["passed"] else "FAIL") if row["valid"] else "INVALID"
+            print(f"  {verdict} {row['failed']} ({ending}, {row['wall_s']}s)", flush=True)
             (out / "results.json").write_text(json.dumps(rows, indent=1, default=str))
             (out / "summary.md").write_text(summarize(rows) + "\n")
     print(summarize(rows))

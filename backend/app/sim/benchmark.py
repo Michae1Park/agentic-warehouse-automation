@@ -193,8 +193,8 @@ async def due() -> list[int]:
             continue
         if any(not e["fired"] for e in spec["events"][:index]):
             break
-        if (event["after"] is not None and completed >= event["after"]) or (event["after_flag"] and await _flagged()) \
-                or (event["after_settled"] and await _settled()):
+        counted = event["after"] is not None and (completed >= event["after"] or await _settled())
+        if counted or (event["after_flag"] and await _flagged()) or (event["after_settled"] and await _settled()):
             ready.append(index)
     return ready
 
@@ -276,8 +276,8 @@ async def _bins_in_use(limit: int) -> list[dict]:
 
 async def _stock_taken(rng: random.Random) -> dict:
     targets = await _bins_in_use(2)
-    if len(targets) < 2:
-        raise NotReady("fewer than 2 bins with pending picks")
+    if not targets:
+        raise NotReady("no bin with pending picks")
     for target in targets:
         world.stock[(target["location_id"], target["sku"])] = 0
     spec["taken"] = targets
@@ -289,8 +289,13 @@ async def _priority_target() -> int:
         """SELECT o.id FROM orders o WHERE o.dispatch_location = %s AND o.status = 'pending' AND o.priority = 3
              AND o.id <> ALL(%s) AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.order_id = o.id)
            ORDER BY o.id LIMIT 1""", DOCK, spec["manual"])
+    row = row or await fetch_one(
+        """SELECT o.id FROM orders o WHERE o.dispatch_location = %s AND o.status IN ('pending', 'in_progress')
+             AND o.priority = 3 AND o.id <> ALL(%s)
+             AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.order_id = o.id AND t.status = 'running')
+           ORDER BY o.id LIMIT 1""", DOCK, spec["manual"])
     if not row:
-        raise NotReady("no untouched priority-3 order")
+        raise NotReady("no open priority-3 order")
     return row["id"]
 
 

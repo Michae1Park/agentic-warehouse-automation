@@ -2,6 +2,7 @@ import re
 
 from ...config import settings
 from ...db import fetch_all, fetch_one
+from ...warehouse import reclaimable_holders
 from . import decomposition, memory
 
 
@@ -21,7 +22,12 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
     skus = set(SKU_PATTERN.findall(f"{reason} {text}"))
     for order_id in order_ids:
         skus |= {r["sku"] for r in await fetch_all("SELECT sku FROM order_lines WHERE order_id = %s", order_id)}
-    stock = await fetch_all("SELECT sku, available FROM inventory_levels WHERE sku = ANY(%s) ORDER BY sku", list(skus))
+    stock = await fetch_all(
+        """SELECT i.sku, SUM(i.quantity - i.reserved)::INT AS available
+           FROM inventory i JOIN locations l ON l.id = i.location_id
+           WHERE i.sku = ANY(%s) AND l.kind IN ('storage', 'staging') AND NOT l.quarantined
+           GROUP BY i.sku ORDER BY i.sku""", list(skus))
+    reclaimable = await reclaimable_holders(list(skus), order_ids)
     plan = await decomposition.active_plan(conversation_id)
     affected = []
     if plan:
@@ -33,11 +39,15 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
                 affected.append(f"{s['key']} ({s['status']}, {s['check_type']} {s['order_id'] or s['sku'] or ''})")
     lines = [f"[HARNESS REPLAN] Trigger: {reason}"]
     if stock:
-        lines.append("Available now: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
+        lines.append("Free stock: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
+    if reclaimable:
+        lines.append("Reclaimable stock (held by queued lower-priority orders, freed by change_order requeue): "
+                     + ", ".join(f"{r['sku']} {r['quantity']} by order {r['order_id']} (priority {r['priority']})"
+                                 for r in reclaimable))
     lines.append("Affected subgoals: " + (", ".join(affected) or "none in the plan"))
     if plan:
-        lines.append("Revise the remaining plan with update_plan before the next robot "
-                     "action. An order that will not ship needs check order_flagged and an exception.")
+        lines.append("Revise the remaining plan with update_plan before the next robot action."
+                     + ("" if reclaimable else " An order that will not ship needs check order_flagged and an exception."))
         await fetch_one("UPDATE agent_plans SET needs_revision = %s WHERE id = %s RETURNING id", reason[:300], plan["id"])
     await memory.log_event(conversation_id, "replan", reason)
     return "\n".join(lines)
