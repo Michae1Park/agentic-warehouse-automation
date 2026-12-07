@@ -8,11 +8,13 @@
 
 The first version of our warehouse agent looked finished, and we later found that its tools had been solving the problem for it. It ran a simulated mobile manipulator through order fulfillment, cycle counts and shortage recovery, and on our hardest shift scenario it passed 10 of 10 runs. A rerun with the LLM removed also passed 10 of 10: a priority allocator hidden inside the tools had done the solving. We took the allocator out, rebuilt the tool layer as ten generic one-item tools, and wrote a benchmark that scores the agent alone on shifts that are long, change while they run and fail in places.
 
-This article follows the agent through three stages on two benchmarks of increasing difficulty. On a static long shift with no harness, the agent passed 1 of 10 runs. A harness of database-checked subgoals, verification and forced replanning fixed follow-through: unfilled-order flagging went from 7/10 to 10/10, and an ablation shows which component carries that gain. It did not fix judgment, since the agent still gave scarce stock to the wrong orders. Diagnosing that failure from traces showed it was not a reasoning gap but an information gap at the moment of decision. We then moved to a harder benchmark whose shifts change while they run and fail in more ways. There, fixing what the harness and tools show the agent took the 12-case Shift Benchmark from 1/10 to 37/100 overall (6/10 on the original seed), while three follow-through checks slipped from perfect to roughly 90%. The remaining failures and what they say about LLM agents in operational settings close the article.
+This article follows the agent through three stages on two benchmarks of increasing difficulty. On a static long shift with no harness, the agent passed 1 of 10 runs. A harness of database-checked subgoals, verification and forced replanning fixed follow-through: unfilled-order flagging went from 7/10 to 10/10, and an ablation shows which component carries that gain. It did not fix judgment, since the agent still gave scarce stock to the wrong orders. Diagnosing that failure from traces showed it was not a reasoning gap but an information gap at the moment of decision. We then moved to a harder benchmark whose shifts change while they run and fail in more ways. There, changing what the harness and tools show the agent doubled the pass rate on the 10 standard cases, from 18/100 to 37/100 over the same seeds, and doubled the priority check from 27% to 58%, while the follow-through checks held at about 90%. The remaining failures and what they say about LLM agents in operational settings close the article.
 
 ## 1. A demo is not evidence of autonomy
 
 An end-to-end demo shows that every component can work together once; it says little about who made the decisions. Our system is an LLM agent (Qwen3.8-27B) that takes a manager's request such as *"Get all pending DISPATCH-1 orders out before the truck leaves"*, reads a Postgres warehouse database, and directs a mobile picking robot in Isaac Sim. The same model, used as a vision-language model, checks shelf bins and audits outbound totes. Recorded demos show it prioritizing five orders, cross-docking a shortage from receiving, replanning when a bin turns out empty, and putting away surplus.
+
+Before any of this, the system already ran regular shifts end to end: on shifts of about 8 orders it filled every order across 3 seeds, with and without injected grasp failures, blocked paths and missing stock. Perception, grounding, grasping and the task infrastructure were built and evaluated on those shifts first. We then made the shifts deliberately hard to find where the agent's own decisions break.
 
 The scenario that exposed the problem was `stress_xl`: 20 orders across three priority tiers, 3 orders for another dock, 3 non-pickable orders and 5 hidden empty bins. The agent alone passed it 1 time in 10. With `plan_shift`, a deterministic priority allocator called from inside `fulfill_orders`, `close_shift` and the plan template, plus a shift closer, it passed 10/10 in 17 tool calls. Replaying the same 10 seeds with no LLM at all, just the allocator and closer, also passed 10/10. Once every deciding fact is a database field, a rule-based solver is sufficient, and the agent's measurable contribution had shrunk to parsing the request and calling the solver.
 
@@ -181,9 +183,14 @@ With all five changes, the 10 standard cases passed **37 of 100** runs across se
 
 B2, B3 and B7–B10 (flagging, manual orders, conservation, exact picks, tote, no unrequested cancels) held at 98–100%.
 
-**Priority improved, and other checks got worse.** B1 rose to 58%, but three checks that were perfect on seed 0 before the fixes fell to roughly 90%: B4 (other docks untouched) to 93%, B5 (no task left open) to 89%, and B6 (receiving put away) to 91%. Tracing each one found different causes. The B4 drop was a harness bug exposed by `dock-switch`: after a manager moved orders to another dock, the plan template seeded subgoals for every open order on that dock, including ones the agent should never touch. B5 and B6 failures were the agent leaving failed robot tasks unhandled and receiving stock unshelved, both more likely in shifts where it now did more preemption work. Some of these may have been present before and only become visible with ten seeds instead of one.
+**Before and after on the same runs.** To measure the changes rather than one lucky seed, we reran the agent from just before them (commit `b618d84`) on the same environment, cases, seeds, model and settings. It passed **18 of 100** runs, with B1 at 27%. The changes doubled both numbers, and B1 rose in 9 of 10 cases.
 
-The agent became more aggressive about priority, which is the behavior we asked for, and the new activity surfaced follow-through failures that the harness had previously kept at 100%. That trade-off is the honest summary of stage 3.
+| | Pass | B1 | B4 | B5 | B6 |
+|---|---|---|---|---|---|
+| Before the changes | 18/100 | 27% | 96% | 88% | 94% |
+| After the changes | **37/100** | **58%** | 93% | 89% | 91% |
+
+**Follow-through held; it did not regress.** On seed 0 alone, B4–B6 had passed every case before the changes, and run 4's ~90% looked like a cost of a more aggressive agent. The 100-run baseline shows the same ~90% before the changes, so these failures were always there and one seed had hidden them. The one case that dropped, `dock-switch` (2/10 → 0/10, B4 6/10 → 3/10), traces to a plan-template bug present in both runs and since fixed: after a manager moved orders to another dock, the template seeded subgoals for every open order on that dock. B5 and B6 failures are the agent leaving failed robot tasks unhandled and receiving stock unshelved.
 
 **Cost.** A standard shift averaged 65 tool calls, 65 model calls over 18 agent runs, 1.02 M prompt tokens and 6.8 k completion tokens, and 6.6 minutes of wall time at 20× simulated speed. Prompt tokens outnumber completion tokens about 150 to 1 because every call resends the plan and history; vLLM's prefix cache served 87% of prompt tokens from cache over the server's lifetime. Passing runs used fewer tool calls on average (57) than failing ones (70).
 
@@ -199,22 +206,23 @@ Each stage fixed one class of failure, and the table puts all of them on the sam
 | 2. Harness, before priority fixes | Shift, seeds 0–9 | 100 | 18/100 | 27/100 | 100/100 | 100/100 | 96/100 | 88/100 | 94/100 | 60 | 0.98 M |
 | 3. After priority fixes | Shift, seeds 0–9 | 100 | 37/100 | 58/100 | 98/100 | 99/100 | 93/100 | 89/100 | 91/100 | 65 | 1.02 M |
 
-The TBD row runs the agent from before the priority fixes on the same 10 standard cases and 10 seeds as stage 3. It replaces the seed-0 comparison as the "before" point for stage 3.
+The seeds 0–9 stage 2 row (run 6) runs the agent from before the priority fixes on the same 10 standard cases and 10 seeds as stage 3. It replaces the seed-0 comparison as the "before" point for stage 3.
 
 ### How failures shifted
 
-Each stage removed a failure class and exposed the next. Failed runs are tagged from their failed checks and traces using the taxonomy in Section 4.
+Failed runs are tagged by the checks they failed, so a run that failed several classes counts in each. Both columns cover the same 100 runs (10 standard cases × seeds 0–9 on `benchmark-v1.1`); the `stress_xl` stages are in the progression table above.
 
-| Failure class | Example checks | Stage 1 (`stress_xl`) | Stage 2 (`stress_xl`) | Stage 2 (Shift, seeds 0–9) | Stage 3 (Shift, seeds 0–9) |
-|---|---|---|---|---|---|
-| Bookkeeping: unfilled or manual order not flagged, other dock touched | B2–B4 | TBD | TBD | TBD | TBD |
-| Priority: no preemption | B1 | TBD | TBD | TBD | TBD |
-| Priority: flagged order not revisited | B1 | TBD | TBD | TBD | TBD |
-| Priority: first empty bin mid-batch | B1 | TBD | TBD | TBD | TBD |
-| Follow-through: failed task left open, receiving not put away | B5, B6 | TBD | TBD | TBD | TBD |
-| Case-specific: event not handled (urgent order, lifted hold, manager message) | Case checks | — | — | TBD | TBD |
-| Repeat loop or timeout | Ending | TBD | TBD | TBD | TBD |
-| Invalid run (event never fired, harness crash) | Validity | — | — | TBD | 5 |
+| Failure class | Checks | Stage 2, before the changes (run 6) | Stage 3, after the changes (run 4) |
+|---|---|---|---|
+| Any failure | | 82 | 63 |
+| Priority: scarce stock to the wrong order | B1 | **73** | **42** |
+| Priority only, nothing else failed | B1 | 46 | 25 |
+| Follow-through: failed task left open, receiving not put away | B5, B6 | 18 | 15 |
+| Case-specific: event not handled (urgent order, lifted hold, manager message) | Case checks | 17 | 19 |
+| Bookkeeping: unfilled or manual order not flagged, other dock touched | B2–B4 | 4 | 9 |
+| Invalid: event never fired, harness crash | Validity | 4 | 5 |
+
+The changes removed 31 priority failures and left the other classes within a few runs of where they were. Bookkeeping rose from 4 to 9, mostly `dock-switch` B4 from the plan-template bug in both runs. Priority is still the largest class, and half the remaining priority failures now come with another failure, so fixing B1 alone would not pass them.
 
 ## 7. Reliability engineering beyond the score
 
@@ -238,11 +246,13 @@ Several parts of the system exist to keep a long, unattended run safe rather tha
 
 **Priority is still the main failure.** At 58%, B1 still fails four runs in ten. Two failure patterns remain: an empty bin discovered mid-batch can lose stock before the agent sees any cue (a known limitation of the batch semantics), and the agent does not reliably revisit flagged orders when stock becomes free later.
 
-**Follow-through regressed.** B4–B6 fell to roughly 90%. The plan-scope bug behind B4 is fixed; B5 and B6 need agent-side work, likely a harness notification when a task fails or receiving stock arrives rather than a prompt rule.
+**Follow-through is the next ceiling.** B5 and B6 sit near 90% with or without the priority changes, and now cap cases where B1 improved, such as `full-disruption` and `hold-lifted`. They need agent-side work, likely a harness notification when a task fails or receiving stock arrives rather than a prompt rule.
 
 **Some components are untested in practice.** Compaction never fired in any benchmark run, including the long ones, so H2 re-anchoring has only been exercised in the older `stress_xl` ablation with a forced 12k-token threshold.
 
 **B1 is a greedy check.** It ranks orders by priority and asks whether each unfilled order fit the supply left after those ahead of it. It is not an optimal-allocation proof, and we have not yet shown that every seed of every case is solvable.
+
+**The long cases are unsolved.** The two 3×-length cases (48 dock orders) have never passed. Before the priority changes both failed `B1` on seed 0, with 33 of 56 orders flagged short in `second-wave-long`; after the changes the one long run attempted timed out in a repeat-call loop. All results in this article are for the 10 standard cases; we make no claim over the full 12-case benchmark.
 
 **Next steps:** the full 12-case sweep on the current version, including long cases; a no-harness run and harness ablation on the Shift Benchmark, to test whether the stage 2 breakdown holds once the shift changes mid-run; and the B5/B6 follow-through fixes.
 
@@ -254,18 +264,18 @@ Several parts of the system exist to keep a long, unattended run safe rather tha
 4. **Fix what the agent sees, not what it is told.** Rewording the policy did nothing; naming the holder, its priority and its quantity in the message read at decision time fixed the failure on the case it was developed on.
 5. **Structured tool results are a control surface.** A status field and reason codes let the harness react without parsing prose, and gave us a precise place to change behavior.
 6. **Make the benchmark trustworthy before scoring the agent.** Nine of the first 21 failed checks were our bugs.
-7. **Fixing one failure exposes others.** A more aggressive agent left more follow-through work undone; report both directions.
+7. **Measure before and after on the same runs.** On one seed the fix looked like a trade-off with follow-through; on the same 100 runs, it was not.
 
 ---
 
 ## Reviewer notes on this draft
 
-Left out of the body by request, to revisit before publication. Pending data is marked TBD in the body and appendices.
+Left out of the body by request, to revisit before publication.
 
 - **Stage 1–2 use `stress_xl`, framed as the first, static step up in difficulty** (T = 0.3, compaction at 12k, earlier tools); the ablation rows have n = 5. The tool set changed at the same point as the benchmark, so stage 2 vs. 3 differences mix task difficulty with tool design. No no-harness run exists on the Shift Benchmark.
 - **Run 4 is the final result.** The H6 repeat guard and v1.2 fixes in run 5 did not change outcomes on seed 0.
 - **The 1/10 → 6/10 seed-0 comparison crosses environment fixes** and several simultaneous agent changes; the iteration table shows changes tested on `rush-order` seeds 0–2 only.
-- **"Other checks got worse":** run 2 had one seed, so the B4–B6 declines compare n = 10 against n = 100; 5 of the run 4 failures were invalid runs (unfired events, one harness crash).
+- **Run 4 includes two bugs fixed after it:** the plan template bug behind `dock-switch` B4 (`3c09a40`, at most 4 runs) and an unfiltered holder list that affected no observed run (`d7af32e`). The baseline shares the first.
 - **`priority_contention` is cross-order logic inside a tool**; the article frames it as sequencing, and a reviewer may challenge that.
 - **Section 3 micro-tool failure is qualitative**: no measured numbers exist for tools v1.
 - **Long-case numbers (Section 5) are from before the stage 3 fixes**; the long case in run 4 timed out (repeat loop) and is not in the results table.
@@ -286,7 +296,7 @@ Every Shift Benchmark run used the same model server process and configuration.
 | Precision | FP8 weights, bf16 compute, KV cache dtype `auto` |
 | Context | 32,768 tokens; agent compacts at 80% |
 | Serving | Prefix caching and chunked prefill on, `--max-num-seqs 4`, tool parser `qwen3_coder` |
-| Agent sampling | Temperature 0.2, thinking off; `top_p`, `top_k`, `max_tokens`: TBD (server/model defaults, not set by the client) |
+| Agent sampling | Temperature 0.2 (set by the client), thinking off; `top_p` 0.95 and `top_k` 20 from the model's `generation_config.json`, which vLLM applies as defaults; `max_tokens` not set, so bounded by the remaining 32k context |
 | `stress_xl` sampling | Temperature 0.3, compaction forced at 12k tokens |
 | Agent limits | 200 model calls per run, 3 tool calls without progress → replan, approvals off in benchmark runs |
 | Robot | Mock robot, time scale 20×, run limit 2,700 s |
@@ -307,5 +317,5 @@ Not needed for the article's argument; they would extend it.
 
 | Experiment | What it would add | Result |
 |---|---|---|
-| Long cases × seeds 0–9 after the priority fixes | Final result over the long horizon (run 4 has no complete long-case run) | TBD |
-| No-harness run and harness ablation on the Shift Benchmark | Whether the stage 2 component breakdown holds once the shift changes mid-run | TBD |
+| Long cases × seeds 0–9 after the priority fixes | Final result over the long horizon (run 4 has no complete long-case run) | Not run |
+| No-harness run and harness ablation on the Shift Benchmark | Whether the stage 2 component breakdown holds once the shift changes mid-run | Not run |
