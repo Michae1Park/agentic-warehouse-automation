@@ -15,6 +15,34 @@ SETTLED_CHECKS = {"order_flagged", "order_withheld", "order_untouched"}
 SKU_PATTERN = re.compile(r"SKU-\d+")
 
 
+MISSING_PATTERN = re.compile(r"item_not_found: (SKU-\d+) not found at (\S+?);")
+
+
+async def _paused_shortfalls(order_ids: list[int], available: dict[str, int]) -> list[str]:
+    if not order_ids:
+        return []
+    tasks = await fetch_all("SELECT id, order_id, error FROM tasks WHERE order_id = ANY(%s) AND status = 'planned' "
+                            "AND error LIKE 'item_not_found%%' ORDER BY order_id", order_ids)
+    notes = []
+    for task in tasks:
+        match = MISSING_PATTERN.search(task["error"])
+        if not match:
+            continue
+        sku, location = match.groups()
+        steps = await fetch_all("SELECT args->>'location_id' AS location, (args->>'quantity')::int AS quantity, status "
+                                "FROM task_steps WHERE task_id = %s AND action = 'pick' AND args->>'sku' = %s "
+                                "AND NOT coalesce((args->>'reallocated')::bool, false)", task["id"], sku)
+        short = sum(s["quantity"] for s in steps if s["location"] == location and s["status"] != "succeeded")
+        if not short:
+            continue
+        held = sum(s["quantity"] for s in steps if s["location"] != location and s["status"] == "pending")
+        free = available.get(sku, 0)
+        notes.append(f"{task['order_id']} short {short} {sku} ({location} empty"
+                     + (f", {held} already reserved for it" if held else "") + "), "
+                     + ("free stock covers it" if free >= short else f"free stock {free} does not cover it"))
+    return notes
+
+
 async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: list[int] | None = None) -> str:
     if not settings.harness_replan:
         return ""
@@ -28,6 +56,7 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
            WHERE i.sku = ANY(%s) AND l.kind IN ('storage', 'staging') AND NOT l.quarantined
            GROUP BY i.sku ORDER BY i.sku""", list(skus))
     reclaimable = await reclaimable_holders(list(skus), order_ids)
+    paused = await _paused_shortfalls(order_ids, {r["sku"]: r["available"] for r in stock})
     plan = await decomposition.active_plan(conversation_id)
     affected = []
     if plan:
@@ -40,6 +69,8 @@ async def trigger(conversation_id: str, reason: str, text: str = "", order_ids: 
     lines = [f"[HARNESS REPLAN] Trigger: {reason}"]
     if stock:
         lines.append("Free stock: " + ", ".join(f"{r['sku']} {r['available']}" for r in stock))
+    if paused:
+        lines.append("Paused orders: " + "; ".join(paused))
     if reclaimable:
         lines.append("Reclaimable stock (held by queued lower-priority orders, freed by change_order requeue): "
                      + ", ".join(f"{r['sku']} {r['quantity']} by order {r['order_id']} (priority {r['priority']})"
