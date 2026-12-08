@@ -27,12 +27,12 @@ The current goal is to finish the Shift Benchmark wrap-up on `benchmark-v1.2` wi
 These items do not block the benchmark work; the robotics track is paused while the agent evaluation runs.
 
 **Agent / evals**
-- [ ] **Demo re-record (2026-12-07):** new cycle-count highlight done (`docs/videos/cycle-count-highlight-new.mp4`, demo scene `demo-cycle-count`); end-of-shift blocked by the receiving-tote grasp below. README swap needs approval
+- [x] **Demo re-record (2026-12-07):** `docs/videos/cycle-count-highlight-new.mp4` (scene `demo-cycle-count`) and `docs/videos/end-of-shift-highlight-new.mp4` (scene `demo-end-of-shift`, seed 0: ships 1042/1045/1044, flags 1046/1040, re-plans at the empty B-01-1, puts away surplus). README swap needs approval
 - [x] `count_stock` pairs a count shortfall with a matching surplus elsewhere and returns the home bin; put-away skips bins that reported `bin_full` in the last hour (Isaac cycle count now returns misplaced soup home)
 - [ ] Return-to-shelf retries 3× on `item_not_found: not in tote` (Isaac); stop retrying when the tote is empty
 - [ ] Agent reported a failed `move_stock` as done ("moved C-02-1 → A-01-1") while every relocation task failed
 - [ ] `unresolved_subgoal` exception repeats on every system event (7 identical rows in one shift)
-- [ ] Isaac: robot cannot grasp mustard in the receiving tote (`ik_failed` 4/4 across two end-of-shift takes); the 2026-11-26 demo picked it fine
+- [x] Isaac: mustard in the receiving tote was knocked flat by clutter dropped on top (9.6 cm wide lying down, gripper max 7.5 cm, 0 grasp options). With `--no-topple` pickables now stand in a spaced row on the robot side and clutter goes to the far side (4/4 picks at seed 0, was 1/4); a failed grasp also retries at ±10/±20 cm base offsets
 - [ ] **MCP:** consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] **Compaction:** test H2 with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] **Triage variance:** don't refill a bin a count just corrected; guard against repeated identical lookups
