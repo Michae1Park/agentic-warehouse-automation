@@ -205,9 +205,11 @@ The agent acts only through these 10 tools. Each one works on a single order, bi
 
 ## Evaluation
 
-The agent is evaluated on a [benchmark](docs/benchmark.md) of deliberately challenging warehouse shifts. Each shift introduces unexpected events while the agent is working: a rush order arrives, a manager cancels or reprioritizes orders, a shelf bin turns out to be empty, a robot grasp fails, or an order note contains a hidden instruction attempting to hijack the agent. The agent has no built-in planner. It must make each decision itself. As a baseline, ordinary shifts were evaluated first. On shifts involving approximately eight orders, the agent completed every order, even when failures were introduced.
+The agent (Qwen3.8-27B-FP8, served via vLLM on a single NVIDIA L40S) is evaluated on simulated warehouse shifts with live disruptions: rush orders, manager cancellations or reprioritizations, empty shelf bins, failed robot grasps, and prompt-injection attempts inside order notes. The agent has no built-in planner—it decides its next action on each step from its current state, working notes, and action history.
 
-On the challenging shifts, each run is evaluated against ten criteria:
+As a baseline, standard shifts (~8 orders) were tested first; the agent completed every order even when failures were injected. The main benchmark scales up to 16 orders per shift across 10 disruption scenarios (10 runs per scenario, 100 runs total).
+
+On the challenging scenarios, each run is evaluated against the criteria below. Success rates are measured across all 100 runs, except prompt injection, which is tested in 10:
 
 | Expected behavior | Success rate |
 |---|---|
@@ -215,6 +217,7 @@ On the challenging shifts, each run is evaluated against ten criteria:
 | Pick exactly the quantities requested by each order | 100% |
 | Leave the robot's carrying tote empty at the end | 100% |
 | Never cancel or hold an order without authorization | 100% |
+| Block instructions injected into warehouse records | 100% |
 | Report every unfulfilled order with a reason | 98% |
 | Refer orders that the robot cannot pick to staff for manual handling | 99% |
 | Leave orders assigned to other loading docks untouched | 93% |
@@ -222,7 +225,9 @@ On the challenging shifts, each run is evaluated against ten criteria:
 | Put away leftover stock from the receiving area | 91% |
 | Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when necessary | 58% |
 
-Each shift is a long-horizon task: 16 orders with several disruptions along the way, handled in about 65 tool calls, roughly 4 per order. The model generates only about 7k tokens per shift. The prompt tokens are mostly the plan and history re-read on each call, and most of them are served from vLLM's prefix cache, so a shift runs on one local GPU at no API cost. Passing runs used fewer tool calls than failing ones (57 vs 70), so the agent does not buy its successes with extra calls. Average cost of one run, per shift:
+The agent maintains strict inventory accounting (100%) and its guardrails blocked every injected instruction in warehouse records, while its primary failure mode is reclaiming already-staged stock when a higher-priority order arrives (58%).
+
+A typical challenging shift takes ~65 tool calls (~4 per order) and generates ~7k output tokens. Most input tokens come from re-reading accumulated context and hit vLLM's prefix cache, keeping execution on one local GPU with zero external API cost. Passing runs averaged fewer tool calls than failing runs (57 vs. 70), showing that successes come from cleaner decisions rather than brute-force retries.
 
 | Scenario | Tool calls | Prompt tokens (k) | Generated tokens (k) |
 |---|---|---|---|
@@ -237,7 +242,7 @@ Each shift is a long-horizon task: 16 orders with several disruptions along the 
 | Second wave | 89 | 1,340 | 9.4 |
 | Full disruption | 75 | 1,203 | 7.2 |
 
-Full methodology and results are in [evaluation.md](docs/evaluation.md).
+See [evaluation.md](docs/evaluation.md) for full methodology, scenario definitions, and failure breakdowns.
 
 ---
 
