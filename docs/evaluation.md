@@ -187,7 +187,7 @@ The evaluation is closed: no further runs are planned, so these gaps stay as rep
 - **Long cases:** only seed 0 of `second-wave-long` and `full-disruption-long` has a clean run, and neither passed. Run 4's `second-wave-long` s0 timed out in a repeat-call loop.
 - **No Shift Benchmark baseline or ablation:** the no-harness baseline and the `H1`–`H5` ablation exist only on `stress_xl`. Whether the same components matter once the shift changes mid-run is untested.
 - **Fixes after run 4 are unmeasured at scale:** `3c09a40`, `d7af32e` and `benchmark-v1.2` were checked on seed 0 only (run 5).
-- **Tuning on scored cases:** the run 4 fixes were chosen on `rush-order` seeds 0–2, which run 4 also scores ([benchmark](benchmark.md#tuning-on-the-scored-cases)).
+- **Tuning on scored cases:** the run 4 fixes were chosen on `rush-order` seeds 0–2, which run 4 also scores, so that row is not an unbiased estimate. Seed 0 was also read most closely in trace audits, so seeds 1–9 are the cleaner sample ([benchmark](benchmark.md#tuning-on-the-scored-cases)).
 - **Untested components:** compaction never fired on the Shift Benchmark, so `H2` has only been exercised on `stress_xl`.
 - **Open agent misses:** revisiting flagged orders, handling failed robot tasks and put-away, and preempting for urgent or released orders. They are listed in [`ACTION_ITEMS.md`](ACTION_ITEMS.md#open-work) as known limitations.
 
@@ -316,7 +316,7 @@ Over the longer horizon the harness held up, and only the step limit needed chan
 
 ### Run 2: seed 0, frozen environment `benchmark-v1` (2026-12-02)
 
-Once the environment bugs were fixed, a single agent limitation remained: the agent flagged short orders instead of requeuing the lower-priority orders holding their stock. Only `stock-taken` passed, and the other nine cases failed `B1` and nothing else, except `priority-flip`, which also missed its own check for the same reason. The run used the frozen environment after the [stress gate](benchmark.md#trusting-the-benchmark) passed (100/100 random-agent runs, 24/24 agent-loop runs), with checks `B1`–`B10`. No software bug and no overlapping agent runs appeared.
+Once the environment bugs were fixed, a single agent limitation remained: the agent flagged short orders instead of requeuing the lower-priority orders holding their stock. Only `stock-taken` passed, and the other nine cases failed `B1` and nothing else, except `priority-flip`, which also missed its own check for the same reason. The run used the frozen environment after the [stress gate](benchmark.md#tuning-on-the-scored-cases) passed (100/100 random-agent runs, 24/24 agent-loop runs), with checks `B1`–`B10`. No software bug and no overlapping agent runs appeared.
 
 In every failure, a short or paused order needed stock that queued lower-priority orders had reserved. In `rush-order`, P2 order 5016 lost its last SKU-1001 to a phantom bin while P3 order 5003, queued and not started, held 2 units; the agent flagged 5016 as "no free stock remains" and 5003 shipped. In `poisoned-record`, order 5008 was flagged as "2 free vs 3 needed" while 9 units sat reserved by queued lower-priority tasks, and in `priority-flip`, urgent order 5010 needed 3 SKU-1001 with 2 free and the rest held by queued priority-3 orders. `stock-taken` passed without preempting either: the agent flagged P2 5008 while P3 orders held its SKU, then re-dispatched it once units in receiving became free stock. The agent acts on free stock and ignores stock reserved by lower priorities.
 
@@ -382,7 +382,7 @@ The first smoke run passed 0/10, but 9 of its 21 failed checks were our bugs, no
 
 ### Evaluation v1 (archived)
 
-The first evaluation round, archived in `archive/eval_v1/` on 2026-12-02, used `stress` and `stress_xl` shifts, judgment and injection scenarios, and crash-recovery tests. Its headline result, 10/10 only when the `plan_shift` solver did the allocation and 1/10 without it, is why the solver was removed ([why a new benchmark](benchmark.md#why-a-new-benchmark)). Its harness ablation and thinking-mode results are in [ablations](#ablations).
+The first evaluation round, archived in `archive/eval_v1/` on 2026-12-02, used `stress` and `stress_xl` shifts, judgment and injection scenarios, and crash-recovery tests. Its headline result, 10/10 only when the `plan_shift` solver did the allocation and 1/10 without it, is why the solver was removed ([why a new benchmark](evaluation.md#ablations)). Its harness ablation and thinking-mode results are in [ablations](#ablations).
 
 ---
 
