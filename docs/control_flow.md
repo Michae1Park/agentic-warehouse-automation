@@ -1,12 +1,12 @@
 # Control Flow
 
-The harness, not the model, decides when a run may continue and when it may finish. The model proposes tool calls, and the harness gates robot actions behind a current plan, forces a replan when results or events contradict that plan, and refuses to end the run while a subgoal fails its database check. This document follows one request through that loop, using the components from [Architecture](agent_design.md#architecture). Code: `backend/app/agent/loop.py` and `backend/app/agent/harness/`.
+The harness, not the model, decides when a run may continue and when it may finish. This document follows one request through that loop, from the manager's message to the final review, using the components in [Architecture](agent_design.md#architecture) and the harness pieces in [Harness](agent_design.md#harness). Code: `backend/app/agent/loop.py` and `backend/app/agent/harness/`.
 
-A shift is usually several runs that share one plan. The first run inspects the warehouse, writes the plan and dispatches robot work. Later runs start from `[SYSTEM EVENT]` messages when that work finishes, pauses or fails; they reload the same history and plan from Postgres and carry on. The model signals it is done by answering without tool calls, and the harness checks that claim against the database before the run may end.
+A run is one pass through this loop, started by a manager message or a robot event. The first run inspects the warehouse, writes the plan, and dispatches robot work. When that work finishes, pauses, or fails, a `[SYSTEM EVENT]` starts the next run, which reloads the same history and plan from Postgres and carries on. A run ends when the model answers without tool calls and the harness confirms against the database that the work is done.
 
 ## Run sequence
 
-Each run repeats one loop, and each step of it has one owner:
+Each run repeats one loop, and every part of the loop has one owner:
 
 | Step | Owner |
 |---|---|
@@ -16,18 +16,21 @@ Each run repeats one loop, and each step of it has one owner:
 | Execute and observe | Tools and executor |
 | Continue, revise or recover | Harness, through verification and replanning |
 
-Every run passes through the same seven steps, and only the final review decides whether it ends. `▶ DB` marks a write and `◀ DB` a read.
+A first run passes through these seven steps, and only the final review decides whether the model's finish is accepted. Later runs reuse the existing plan and skip step ④. The step limit and the token and time budgets can also end a run early ([limits](#limits-and-durability)). `▶ DB` marks a write and `◀ DB` a read.
 
 ```
 ① Manager query (or [SYSTEM EVENT])
    ↓  saved as a user row                                          ▶ DB
 ② Request = system prompt + history + [HARNESS PLAN] + tool schemas
-   │  history: latest compaction summary + later messages           ◀ DB
-   │  [HARNESS PLAN] says "No plan yet…" until a plan exists
+   │  before each call: inbox delivered, budgets checked,
+   │    history compacted over threshold, subgoals auto-closed     ▶ DB
+   │  history: latest compaction summary + later messages          ◀ DB
+   │  [HARNESS PLAN] rebuilt every call, never stored              ◀ DB
+   │    it says "No plan yet…" until a plan exists
    ↓  sent to vLLM
-③ Model inspects: get_shift_state
+③ Model inspects state (usually get_shift_state)
    ↓
-④ Model creates the plan: update_plan(action="create", dispatch_location=…)
+④ Model creates the plan (first run only): update_plan(action="create", …)
    → harness seeds subgoals from the DB, each with a check          ▶ DB
    → model overrides subgoals where notes require it (hold → order_withheld, etc.)
    ↓
@@ -43,61 +46,46 @@ Every run passes through the same seven steps, and only the final review decides
 ⑦ Final review: harness checks every open subgoal against the DB    ◀ DB
 ```
 
-The final review ends in one of three branches. If robot work for the conversation is still running, or queued with no paused task blocking it, the run ends and the task's `[SYSTEM EVENT]` starts a new run later. If every check passes, the run ends with `stop_reason = "completed"`. If some fail, the first time the harness injects `[HARNESS REVIEW]` and returns to ⑤; the second time it raises each failure as an unresolved exception and ends the run.
+The final review ends in one of three branches. If robot work for the conversation is still running, or queued with no paused task blocking it, the run ends and the task's `[SYSTEM EVENT]` starts a new run later. If every check passes, the run ends with `stop_reason = "completed"`. If some fail, the first review injects `[HARNESS REVIEW]` and returns to ⑤, and the second raises each failure as an unresolved exception and ends the run.
 
-```
-⑦ ├─ robot still working  → run ends; its [SYSTEM EVENT] starts a new run at ①
-  ├─ all checks pass      → run ends, stop_reason = "completed"
-  └─ some fail (1st time) → [HARNESS REVIEW] injected → back to ⑤
-               (2nd time) → each failure raised as an unresolved exception, run ends
-```
+In code, a manager message or `[SYSTEM EVENT]` starts a run in `run_agent` (①). Messages sent during a run wait in an inbox that `interject` delivers before the next model call (②), and at the start of a run `feedback.on_event` turns a robot event about missing stock, count findings, or a failure into a `[HARNESS REPLAN]`. In the execute loop (⑤), `guard.wrap_outcome` wraps and filters each result, and `feedback.after_tool` may set `needs_revision` ([Feedback](#3-feedback-replanning)). A manager message waiting in the inbox at ⑥ starts another iteration instead of a review, and `final_review` (⑦) runs only when `harness_plan` and `harness_checks` are both on ([Verification](#4-verification)).
 
-Before each model call the harness rebuilds the request (②). It delivers any manager messages waiting in the inbox, stops cleanly if the token or time budget is exceeded, and compacts the history when the estimated prompt reaches `compaction_threshold` of the context. It then auto-closes subgoals whose check now passes and rebuilds `[HARNESS PLAN]` from the database; the plan message is never stored. At the start of a run, a robot event about missing stock, findings or a failure makes `feedback.on_event` add a `[HARNESS REPLAN]`.
-
-| # | Step | Detail |
-|---|---|---|
-| ① | Receive | A manager message or `[SYSTEM EVENT]` starts a run (`run_agent`). Messages sent during a run go to an inbox and are delivered at the next iteration (`interject`) |
-| ② | Build request | Inbox, budget check, compaction, auto-close, fresh `[HARNESS PLAN]` (above) |
-| ③ | Inspect | The model reads state with `get_shift_state` and `inspect_stock` before acting |
-| ④ | Plan | The plan gate refuses gated tools until `update_plan create` has run ([Task decomposition](#1-task-decomposition)) |
-| ⑤ | Execute | Each call goes through permission → plan gate → approval → (repeat guard, if `H6` is on) → tool. The result is wrapped and filtered (`guard.wrap_outcome`). `feedback.after_tool` may set `needs_revision` and add one `[HARNESS REPLAN]` per turn ([Feedback](#3-feedback-replanning)) |
-| ⑥ | Done signal | A reply without tool calls claims the work is finished. A manager message waiting in the inbox starts another iteration instead |
-| ⑦ | Final review | `final_review` verifies the claim against the database ([Verification](#4-verification)). It runs only when `harness_plan` and `harness_checks` are both on |
-
-The sections below take the harness pieces in the order a run meets them.
+The sections below follow the harness pieces in the order a run meets them.
 
 ## 1. Task decomposition
 
-A plan is a list of post-conditions, not a list of steps. Each subgoal names a state the warehouse must reach, such as "order 5003 completed" or "order 5007 flagged". The plan says what must be true at the end, and the model decides how to get there: which tools, in what order, and how to recover. v1 put that "how" inside the tools, so the score measured the solver ([history](agent_design.md#how-the-design-got-here)).
+A plan is a list of post-conditions, not a list of steps. Each subgoal names a state the warehouse must reach, such as "order 5003 completed" or "order 5007 flagged". The plan says what must be true at the end, and the model decides how to get there: which tools, in what order, and how to recover. An earlier tool layer put that "how" inside a solver in the tools, so the score measured the solver ([history](agent_design.md#how-the-design-got-here)).
 
-The plan executes nothing itself; the harness uses it in four ways. It is shown to the model on every call as `[HARNESS PLAN]`, its checks auto-close finished subgoals, the plan gate refuses gated tools while it is missing or needs revision, and the final review refuses to finish while a check fails. `update_plan` is an ordinary tool, but its handler lives in the harness (`harness/decomposition.py`) because it writes the plan tables.
+The goal is broken into subgoals in two steps. First, the model calls `update_plan create` with a `dispatch_location`, and the harness seeds one subgoal for each open order, each held order, and each SKU left in receiving, from database facts only. The seeding never decides which orders will ship short. Second, the model adjusts the plan where a hold note, a shortage, or a manager message warrants it, using `add` and `update`. Without a dock, the model writes every subgoal itself.
 
-Each subgoal has a key, title, status and one check type, so "done" means the same thing to the agent and the harness. `update_plan create` with a `dispatch_location` seeds subgoals from database facts only and never decides which orders will ship short. The agent overrides subgoals where its own reading says otherwise: a hold note, a shortage, a manager message. Without a dock the agent supplies every subgoal, and later `add` and `update` calls add subgoals or change a status (`open`, `in_progress`, `done`, `failed`, `dropped`), note or check.
+Each subgoal has a key, title, status (`open`, `in_progress`, `done`, `failed`, or `dropped`), and one check type, so "done" means the same thing to the agent and the harness. The harness uses the plan in four ways: it is shown to the model on every call as `[HARNESS PLAN]`, its checks auto-close finished subgoals, the plan gate refuses gated tools while it is missing or needs revision, and the final review refuses to finish while a check fails. `update_plan` is an ordinary tool, but its handler lives in the harness (`harness/decomposition.py`) because it writes the plan tables.
 
-The template scopes a dock that the request does not name. In run 4's `dock-switch`, the agent planned DISPATCH-2 after moving orders there, and the template seeded `order_dispatched` for every open DISPATCH-2 order, so the agent shipped that dock's own orders and failed `B4`. Since `3c09a40`, a dock outside the request gets `order_dispatched` only for orders moved there and `order_untouched` for the rest ([run 4 issues](evaluation.md#issues-found-in-run-4)).
+One case needs care. When the manager moves orders to another dock, the plan for that dock gets `order_dispatched` only for the moved orders and `order_untouched` for the rest, so the agent doesn't ship that dock's own orders ([the failure that led to this](evaluation.md#issues-found-in-run-4)).
 
 ### Reference: check types and seeded subgoals
 
 | Check | Passes when |
 |---|---|
-| `order_dispatched` | Order completed (pending while its task is queued or running) |
+| `order_dispatched` | Order completed. Pending while its task is queued or running, and failing if its task is only planned (paused or not dispatched) or there is no active task |
 | `order_flagged` | An open exception other than `unresolved_subgoal` exists for the order and it has no active task |
 | `order_withheld` | Order on hold or cancelled with no active task |
 | `order_untouched` | Order still pending with no task |
-| `task_not_paused` | Task no longer planned, queued or running (pending while queued or running) |
+| `task_not_paused` | Task finished, failed, or cancelled. Pending while it is queued or running, and failing while it is only planned (paused) |
 | `stock_put_away` | No units of the SKU left in receiving (pending while a put-away task for it runs) |
 
 | Subgoal | For each |
 |---|---|
-| `order_dispatched` | Open (pending or in-progress) order at the dock; for a dock outside the request, only orders moved there |
-| `order_untouched` | Open order at a dock outside the request that was not moved there |
-| `order_withheld` | Held or cancelled order at the dock |
+| `order_dispatched` | Open (`pending` or `in_progress`) order at the planned dock. If the request named a different dock, only orders moved there |
+| `order_untouched` | If the request named a different dock, the planned dock's other open orders |
+| `order_withheld` | Held or cancelled order at the planned dock |
 | `stock_put_away` | SKU in receiving |
-| `order_untouched` | Pending order at another dock |
+| `order_untouched` | `pending` order at any other dock |
+
+The template never seeds `order_flagged` or `task_not_paused`. The model adds those when an order will not ship or a task is paused.
 
 ## 2. Iterative execution
 
-A robot action crosses five components, and only the tool handler and the executor touch the warehouse. The harness calls the tool handler directly as a Python function, the handler writes the robot's work to Postgres as task rows and returns at once, and the executor picks the rows up on its own loop and reports back through a callback. The example below is one `fulfill_orders` call. First, the call itself:
+The example below follows one `fulfill_orders` call through the components in [Architecture](agent_design.md#architecture). The harness calls the tool handler directly as a Python function, and the handler returns at once with task ids, without waiting for the robot. The first diagram shows the call itself:
 
 ```
 HARNESS           vLLM              TOOL HANDLER                    POSTGRES
@@ -116,7 +104,7 @@ HARNESS           vLLM              TOOL HANDLER                    POSTGRES
 │ ⑧ next call, or run ends          │                               │
 ```
 
-Then the robot work, after the call has returned:
+The second shows the robot work, which happens separately after the call has returned:
 
 ```
 POSTGRES                  EXECUTOR          ROBOT           HARNESS
@@ -125,42 +113,35 @@ POSTGRES                  EXECUTOR          ROBOT           HARNESS
 │                         │─ ⑩ each step ──►│               │
 │                         │◄─ outcome ──────│               │
 │◄─ update step, stock ───│                 │               │
-│◄─ ⑪ harness callback ───│                 │               │
-│                         │─ ⑫ deliver [SYSTEM EVENT]: new run ─►│
+│◄─ ⑪ hook writes outbox ─│                 │               │
+│                         │─ ⑫ [SYSTEM EVENT]: new run ────►│
 ```
 
-Once a plan exists, the agent learns outcomes from events, not return values, because the robot runs asynchronously. Write tools dispatch tasks and return, while `count_stock`, `move_stock` and `close_shift` wait up to `timeout_s` (300 s, 300 s and 600 s by default) and return `timeout` if work is still running. The executor retries picks and navigation on its own and pauses a task when a bin turns out empty, so the agent only sees the outcome.
+The agent learns robot outcomes from events, not return values, because the robot runs asynchronously. Write tools dispatch tasks and return, while `count_stock` and `move_stock` wait up to 300 s and `close_shift` up to 600 s (`timeout_s`, by default) and return `timeout` if work is still running. The executor retries picks and navigation on its own and pauses a task when a bin turns out empty, so the agent only sees the outcome.
 
-Each layer decides something different, and none decides what belongs to another. The model chooses which orders ship and in what order, a tool handler chooses bins and routes for one order, and the executor runs queued tasks first in, first out. The executor therefore never applies priority; it runs tasks in the order the model's calls created them.
+The executor runs queued tasks first in, first out, so it never applies priority. It runs them in the order the model's calls created them. The only cross-order rule a tool handler enforces is the [`priority_contention`](agent_tools.md#preemption-and-priority-contention) hold-back, which sequences orders but chooses no allocation.
 
-When a task finishes, pauses or fails, its event starts a new run once any active run for the conversation has ended. Runs hold a per-conversation lock, and only manager messages join a running run, through the inbox. The event carries the task's findings, so the agent can react without polling. A manager message during a run takes priority: it interrupts waiting tools with status `interrupted` and is handled first.
+When a task finishes, pauses, or fails, its event starts a new run once any active run for the conversation has ended. Runs hold a per-conversation lock, and only manager messages join a running run, through the inbox. The event carries the task's findings, so the agent can react without polling:
 
 ```
 [SYSTEM EVENT] Fulfillment task 88 for order 5003 paused: item_not_found ... Findings: ...
 ```
 
-### Reference: steps, layers and logs
+A manager message during a run takes priority: it interrupts waiting tools with status `interrupted` and is handled first.
+
+### Reference: executor steps and logs
+
+The numbers match the diagrams above.
 
 | # | Step | Code |
 |---|---|---|
-| ①–② | The harness sends the request. vLLM answers with `tool_calls`: a tool name and JSON arguments such as `order_ids: [5003, 5007]` | `loop.py` |
-| ③ | The harness saves the model's message before running anything | `loop.py` (`_append`) |
-| ④ | Permission, plan gate and approval pass; the harness calls the handler in-process with the parsed arguments | `loop.py` (`_guarded_call`), `guard.py` |
 | ⑤ | The handler runs the one-order workflow: reserve free stock, choose bins, order the route, build the steps. It writes the order, reservation, task and steps in one transaction | `warehouse.py` |
-| ⑥–⑦ | The handler returns per-order outcomes and task ids without waiting for the robot; the harness saves that result | `order_tools.py`, `loop.py` |
-| ⑧ | The model sees the result on its next call, or answers and ends the run while the robot works | `loop.py` |
 | ⑨ | Every 0.5 s (`POLL_S`) the executor claims its robot's next task: a `running` one first, then the oldest `queued` | `executor.py` (`_claim_next_task`) |
 | ⑩ | It runs `task_steps` in `seq` order (navigate, pick, place, verify), retrying picks and navigation, and records each step. Perception steps (bin checks, verify) call the same vLLM server with camera images | `executor.py` (`_run_task`), `perception.py` |
-| ⑪ | On finish, pause or failure, the executor calls its `on_task_finished` hook (harness code), which writes a `[SYSTEM EVENT]` to `agent_outbox` | `loop.py` (`notify_task_finished`) |
+| ⑪ | On finish, pause, or failure, the executor calls its `on_task_finished` hook (harness code), which writes a `[SYSTEM EVENT]` to `agent_outbox` | `loop.py` (`notify_task_finished`) |
 | ⑫ | The outbox entry is delivered with `run_agent`, starting a new run at ①. Undelivered entries are replayed after a restart | `loop.py` (`_deliver`, `recover`) |
 
-| Layer | Decides | Never decides |
-|---|---|---|
-| Model | Which orders, in what order, who gets scarce stock, what to flag | Bins, routes, robot steps |
-| Tool handler | For one order: which bins, the route, the step list, whether free stock covers it | Anything across orders, except the `priority_contention` hold-back ([tools](agent_tools.md#preemption-and-priority-contention)) |
-| Executor | Which queued task runs next (first in, first out), retries, pause on an empty bin | Priority |
-
-Internal steps were model-callable tools in v1 and are now only trace spans, logged at a different time from robot steps:
+Two kinds of steps appear in traces, internal steps inside a tool handler and robot steps run by the executor:
 
 | | Internal steps | Robot steps |
 |---|---|---|
@@ -170,26 +151,25 @@ Internal steps were model-callable tools in v1 and are now only trace spans, log
 
 ## 3. Feedback (replanning)
 
-Contradictions between results and the plan feed back through one flag on the plan, `needs_revision`, and while it is set the plan gate refuses every gated tool. A tool's `status` describes only that call: `partial` means some of its items were applied and others blocked ([status table](agent_tools.md#result-envelope)). Whether the result contradicts the plan, and whether the goal is reached, are answered separately, by replan triggers and by subgoal checks.
+Feedback answers one question: does what just happened still fit the plan? When it does not, the harness sets a flag on the plan called `needs_revision`. While the flag is set, the plan gate refuses every gated tool, so the agent must revise the plan with `update_plan` before it can act again.
 
-The plan gate covers `fulfill_orders`, `change_order`, `close_location`, `count_stock` and `move_stock` (`ROBOT_TOOLS` in `decomposition.py`); it refuses them until a plan exists and whenever `needs_revision` is set. Reads, `close_shift`, `update_plan` and `report_exception` are never gated. This set differs from the tools that release the benchmark's post-message robot pause, which are `fulfill_orders`, `close_shift`, `count_stock` and `move_stock` (`ROBOT_TOOLS` in `loop.py`, [events](benchmark.md#fixture-and-events)).
+This is separate from a tool's `status`, which describes only that one call. `partial` means some items were applied and others were blocked ([status table](agent_tools.md#result-envelope)). It is also separate from whether the goal is reached, which the subgoal checks decide ([Verification](#4-verification)).
 
-Three triggers set the flag. A `partial` or `blocked` tool result triggers it (`after_tool`) unless every blocker is one the plan already expects: `short_stock`, `manual_only`, `not_open` or `wrong_dock` on an order whose subgoal is `order_flagged`, `order_withheld` or `order_untouched`. [`priority_contention`](agent_tools.md#preemption-and-priority-contention) is never expected, so it always forces a replan. A robot event with missing stock (`item_not_found`), count findings or a failed task triggers it at the start of the next run (`on_event`), and a stall of `stall_tool_calls` tool calls without subgoal progress triggers it through a counter that resets on progress.
+The plan gate covers the tools that change the warehouse: `fulfill_orders`, `change_order`, `close_location`, `count_stock`, and `move_stock`. It also refuses them until a plan exists. Reads, `close_shift`, `update_plan`, and `report_exception` are never gated. The gated set lives in `ROBOT_TOOLS` in `decomposition.py`. A different list of the same name in `loop.py` controls which tools release the benchmark's post-message robot pause ([events](benchmark.md#fixture-and-events)).
 
-The replan message names the trigger, the free stock for the SKUs involved, any stock held by lower-priority orders, and the affected open subgoals, but never the fix. Both stock lines were corrected after the run 2 audit. Free stock counted quarantined bins, overstating supply in `full-disruption` and `manager-cancel`, so it now excludes quarantined and non-pickable locations (`7b90aa4`). More importantly, replan messages reported only free stock and always ended by suggesting a flag, so the agent flagged short orders instead of requeuing the holders: the `B1` failure, an unfilled order that could have been filled ([base checks](benchmark.md#base-checks)). The message now lists reclaimable stock by holder and drops the flag footer when holders exist (`042b5d8`), the first of the affordance fixes in [run 4](evaluation.md#what-changed-this-iteration).
+Three things set the flag:
 
-Reclaimable stock comes from `reclaimable_holders` (`warehouse.py`): pending picks of lower-priority fulfillment tasks that are queued or paused (`planned`), on the same dock as the stalled order (`d7af32e`).
+- **A surprising tool result:** a call returns `partial` or `blocked` for a reason the plan did not already expect (`after_tool`). The plan expects a block when the reason is `short_stock`, `manual_only`, `not_open`, or `wrong_dock` and the order's subgoal is `order_flagged`, `order_withheld`, or `order_untouched`. For example, a short order the plan already means to flag is no surprise. [`priority_contention`](agent_tools.md#preemption-and-priority-contention), where a higher-priority order needs the same stock, is never expected and always forces a replan.
+- **A robot event:** the robot found missing stock (`item_not_found`), reported count findings, or failed a task. The harness checks for these at the start of the next run (`on_event`).
+- **A stall:** `stall_tool_calls` tool calls in a row without any subgoal getting closer to done. The counter resets whenever a subgoal makes progress (also in `after_tool`).
 
-Without holders, the footer points at flagging:
+Each trigger adds a `[HARNESS REPLAN]` message to the history. It states facts and leaves the recovery to the model. It names the trigger, the stock still free for the SKUs involved, and the open subgoals affected. Free stock leaves out quarantined and non-pickable locations, so the agent is not told about stock it cannot use.
 
-```
-[HARNESS REPLAN] Trigger: fulfill_orders partial: 5007 short_stock (SKU-1002 short 2)
-Free stock: SKU-1002 0
-Affected subgoals: o5007 (open, order_dispatched 5007)
-Revise the remaining plan with update_plan before the next robot action. An order that will not ship needs check order_flagged and an exception.
-```
+The message also lists stock the agent could free up. This is stock reserved by lower-priority orders whose picks have not run yet, because their tasks are queued or paused on the same dock (`reclaimable_holders` in `warehouse.py`). The agent can release it with `change_order` requeue. When no such stock exists, the message ends by reminding the agent that an order that will not ship needs an `order_flagged` check and an exception.
 
-With holders, the reclaimable line replaces the footer:
+Both parts came from audits of failed benchmark runs. The message once reported only free stock and always ended with the flag reminder, so the agent flagged short orders instead of requeuing the orders holding the stock ([what changed](evaluation.md#what-changed-this-iteration)).
+
+An example with reclaimable stock:
 
 ```
 [HARNESS REPLAN] Trigger: fulfill_orders partial: 5016 short_stock (...)
@@ -199,64 +179,58 @@ Affected subgoals: o5016 (open, order_dispatched 5016)
 Revise the remaining plan with update_plan before the next robot action.
 ```
 
-| Question | Checked against | Mechanism |
-|---|---|---|
-| Did this call fully work? | The tool's own items | Result `status` |
-| Does it contradict the plan? | The plan's subgoals | Replan triggers |
-| Is the goal reached? | The database | Subgoal checks: auto-close and final review |
-
 ## 4. Verification
 
-The agent cannot finish with a failing check unless it says why. Auto-close keeps the plan current before every model call, `close_shift` lets the agent see what is still open, and the final review blocks the finish twice: once to ask the agent to close or explain each failure, and once more to record whatever is left as an `unresolved_subgoal` exception. The four mechanisms fire in this order:
+The agent cannot finish with a failing check unless it says why. Auto-close keeps the plan current before every model call, `close_shift` lets the agent see what is still open, and the final review blocks the finish twice, first to ask the agent to resolve or explain each failure and then to record whatever is left as an `unresolved_subgoal` exception. The four mechanisms work together as follows:
 
 | Mechanism | When | Effect |
 |---|---|---|
-| Auto-close | Before every model call (`H5`), and in `close_shift` | Unfinished subgoals whose check passes are marked done |
+| Auto-close | Before every model call (`harness_auto_close`), and in `close_shift` | Unfinished subgoals whose check passes are marked done |
 | `close_shift` | Called by the agent | Waits for the robot; lists paused tasks and orders neither shipped nor flagged |
-| Final review (first) | Model stops calling tools, no robot work in flight | Lists every failing subgoal as `[HARNESS REVIEW]`; the agent must close or explain each |
-| Final review (second) | Model stops again with failures left | Each failure becomes an `unresolved_subgoal` exception and is marked failed; the run ends |
+| Final review (first) | Model stops calling tools, no robot work in flight | Lists every failing subgoal in `[HARNESS REVIEW]`, and the agent must resolve or explain each |
+| Final review (second) | Model stops again with failures left | Each failure becomes an `unresolved_subgoal` exception and is marked failed, and the run ends |
 
 ## 5. Context management
 
-Every run reloads the conversation from Postgres, so the context grows across runs and only compaction shrinks it. Why the agent keeps no memory across shifts, and where each kind of state lives, is in the [state model](agent_design.md#state-model). Replans, reviews, compactions and unresolved items are logged to `agent_harness_events` for the trace.
+Every run reloads the conversation from Postgres, so the context grows across runs and only compaction shrinks it. The [state model](agent_design.md#state-model) explains why the agent keeps no memory across shifts and where each kind of state lives. Replans, reviews, compactions, and unresolved items are logged to `agent_harness_events` for the trace.
 
-Compaction has never fired in a Shift Benchmark run. Every run reloads the whole conversation since the last compaction, so splitting a shift into many runs does not reset the context, yet even the 3×-length cases stayed under the ~26.2k-token threshold (0.8 × 32,768) and logged no compaction event ([results](evaluation.md#long-cases-seed-0-benchmark-v11-2026-12-03)). The archived v1 evaluation did exercise it, by forcing compaction at 12k tokens. To exercise it on the current benchmark, `eval/tunables/compaction-12k.yaml` lowers the threshold the same way ([limits](#limits-and-durability)).
+Compaction has never fired in a Shift Benchmark run. Every run reloads the whole conversation since the last compaction, so splitting a shift into many runs does not reset the context, yet even the 3×-length cases stayed under the threshold (0.8 × 32,768 ≈ 26.2k tokens) and logged no compaction event ([results](evaluation.md#long-cases-seed-0-benchmark-v11-2026-12-03)). The first evaluation round did exercise it by forcing compaction at 12k tokens, and `eval/tunables/compaction-12k.yaml` lowers the threshold the same way for the current benchmark ([settings](#settings-reference)).
 
-Manager messages survive compaction only through re-anchoring. When `H2` is on, the summary restates the original request and every manager message sent during a run (logged as a `manager_message` event by `interject`). With `H2` off, or for a manager message that started its own run, the message is summarized like the rest of the history.
+Manager messages survive compaction only through re-anchoring (`H2`), and `interject` logs each one as a `manager_message` event. With `H2` off, or for a manager message that started its own run, the message is summarized like the rest of the history.
 
 | Mechanism | Detail |
 |---|---|
-| Compaction | When the estimated prompt (last prompt tokens + new characters ÷ 3) reaches 80% of the 32k context, all but the last 6 messages are summarized in ≤250 words: decisions, orders and outcomes, task ids, exceptions, open items, no stock numbers |
-| Re-anchoring (`H2`) | The summary carries the original request and later mid-run manager messages, a fresh database snapshot (orders, open tasks, count corrections) and the plan, with a note that earlier stock numbers may be stale |
+| Compaction | When the estimated prompt (last prompt tokens + new characters ÷ 3) reaches `compaction_threshold` (80% of `llm_context_tokens`, or `compaction_tokens` when set), all but the last 6 messages are summarized in 250 words or fewer. The summary keeps decisions, orders and outcomes, task ids, exceptions, and open items, and leaves out stock numbers because they go stale |
+| Re-anchoring (`H2`) | The summary carries the original request and later mid-run manager messages, a fresh database snapshot (orders, open tasks, count corrections), and the plan, with a note that earlier stock numbers may be stale |
 
 ## 6. Guard
 
-Every tool call passes four checks in a fixed order, and the first refusal returns to the model as the call's result. Tiers, approval rules and injection defense are described in [guardrails](agent_design.md#guardrails). This section covers only what happens during a call.
+Every tool call passes four checks in a fixed order, and the first refusal returns to the model as the call's result. Tiers, approval rules, and injection defense are described in [guardrails](agent_design.md#guardrails). This section covers only what happens during a call.
 
 | # | Check | Refuses when | Model sees |
 |---|---|---|---|
 | 1 | Permission | The tool's tier is not in `agent_allowed_tiers` | `permission denied` |
 | 2 | Plan gate | A robot tool is called with no plan, or while `needs_revision` is set | A request to create or revise the plan |
-| 3 | Approval | The call needs approval and the operator denies it or `approval_timeout_s` (300 s) passes | Denied or expired. The prompt says not to retry |
-| 4 | Repeat guard | `H6` is on and the identical call ran with unchanged state (off by default) | The earlier result |
+| 3 | Approval | The call needs approval and the operator denies it or `approval_timeout_s` (300 s) passes | A denied or expired result that tells the model not to retry |
+| 4 | Repeat guard | `harness_repeat_guard` is on (off by default) and the identical call ran with unchanged state | The earlier result |
 
-After the tool runs, the result is wrapped as `{"data": ...}` and text resembling an instruction is redacted before it is saved and shown to the model.
+After the tool runs, the result is wrapped as `{"data": ...}`, and text resembling an instruction is redacted before the result is saved and shown to the model.
 
 ## A typical shift
 
-A full shift calls the tools in seven steps, and the agent's failures cluster in three of them. At step 4 it most often flags a short order and does not come back to it once stock frees up (`B1`). At step 5 it leaves failed robot tasks unhandled (`B5`), and at step 6 it leaves receiving stock behind (`B6`) ([error analysis](evaluation.md#error-analysis)).
+A full shift calls the tools in seven steps. The agent most often goes wrong at three of them: at step 4 it flags a short order and does not come back to it once stock frees up, at step 5 it leaves failed robot tasks unhandled, and at step 6 it leaves receiving stock behind ([error analysis](evaluation.md#error-analysis)).
 
 1. `get_shift_state(dispatch_location)` → read orders, notes, free stock.
-2. `update_plan create` → subgoals.
+2. `update_plan create(dispatch_location)` → seed subgoals, then adjust them.
 3. `fulfill_orders(dispatch_location, [highest priority first …])`.
 4. On `short_stock`: `change_order requeue` a lower-priority holder, wait for stock, or `report_exception`.
 5. React to `[SYSTEM EVENT]`s: re-inspect, `fulfill_orders` again (resumes paused tasks), `count_stock` / `move_stock` for wrong records.
-6. `move_stock` surplus out of receiving.
+6. `move_stock` to clear the remaining units out of receiving.
 7. `close_shift(dispatch_location)` → resolve what it lists → final report.
 
 ## Worked example
 
-One shift usually spans several runs, and the robot works between them. In this example run 1 ships one order and flags another, the executor drives the robot while that run ends, and the robot's completion event starts run 2, which closes the shift. The data is illustrative; the message and result shapes are the real ones.
+One shift usually spans several runs, and the robot works between them. In this example run 1 ships one order and flags another, the executor drives the robot while that run ends, and the robot's completion event starts run 2, which closes the shift. The data is illustrative, but the message and result shapes are the real ones.
 
 The manager writes *"Ship everything for DISPATCH-1."* Two orders wait at that dock: 5003 (priority 1, 2 × YCB-003) and 5007 (priority 2, 2 × YCB-003). Only 3 units of YCB-003 are free.
 
@@ -308,11 +282,11 @@ Tags: `[H]` harness · `[V]` vLLM · `[DB]` Postgres · `[T]` tool handler · `[
 [H]   feedback.after_tool: partial → UPDATE agent_plans SET needs_revision
 [DB]  INSERT agent_messages {role: user, "[HARNESS REPLAN] Trigger: fulfill_orders partial ..."}
 [V→H] tool_calls: update_plan(update o5007 → check order_flagged)      → needs_revision cleared
-[V→H] tool_calls: report_exception({type: short_stock, order_id: 5007, message: "only 1 of 2 YCB-003 free"})
+[V→H] tool_calls: report_exception({type: stock_shortage, order_id: 5007, message: "only 1 of 2 YCB-003 free"})
 [T↔DB] INSERT exceptions
 ```
 
-**Finish.** The model answers without tool calls. The final review sees task 88 still running, so the run ends and waits for the robot's event.
+**Finish.** The model answers without tool calls. The final review sees task 88 still in flight (queued or running), so the run ends and waits for the robot's event.
 
 ```
 [V→H] text: "- 5003 dispatched, task 88 running\n- 5007 flagged: YCB-003 short"
@@ -337,7 +311,7 @@ The executor never hears from the harness. It finds task 88 by polling and repor
 
 ### Run 2: system event
 
-The new run reloads the whole conversation and the same plan, and auto-close marks both subgoals done from the database before the model sees them.
+The new run reloads the whole conversation and the same plan, and auto-close marks both subgoals done from the database before the request is built.
 
 ```
 [DB]  INSERT agent_messages {role: user, "[SYSTEM EVENT] ... task 88 ... completed."}
@@ -351,48 +325,35 @@ The new run reloads the whole conversation and the same plan, and auto-close mar
 [H]   final_review: nothing in flight, every subgoal passes → run ends 'completed'
 ```
 
-| Component | Role in the example |
-|---|---|
-| vLLM | Chose every tool and argument, put 5003 before 5007, decided to flag 5007 |
-| Harness | Built every request, called the handlers, saved every message, forced the replan, checked the database before ending each run |
-| Tool handlers | Read state, reserved stock and wrote task 88 for 5003, refused 5007, wrote the exception |
-| Postgres | Held the chat, plan, stock, task and steps; the handoff to the executor (`tasks`) and back (`agent_outbox`) |
-| Executor | Claimed task 88, drove the robot step by step, recorded each step, fired the event that started run 2 |
-
 ## Limits and durability
 
-Every run ends with exactly one `stop_reason`, and the limits below decide when a run stops without finishing. A crash loses almost nothing because every step is written to Postgres first.
+Every run ends with exactly one `stop_reason` in `agent_runs`, whether it finished normally or stopped early.
 
 ### Run endings
 
-Every run ends with exactly one `stop_reason`, written to `agent_runs`:
-
 | `stop_reason` | Meaning |
 |---|---|
-| `completed` | Model answered and final review passed (or recorded unresolved items) |
-| `step_limit` | `agent_max_iterations` model calls without finishing |
-| `token_budget`, `time_budget` | Budget exceeded |
-| `interrupted` | Backend restart; resumed by `recover()` |
-| `cancelled` | The run's task was cancelled before it finished (`asyncio.CancelledError`) |
-| `error` | Internal error; the reply states it |
+| `completed` | The final review passed, or recorded what is left as unresolved |
+| `step_limit` | `agent_max_iterations` model calls used without finishing |
+| `token_budget`, `time_budget` | Token or time budget exceeded |
+| `interrupted` | Backend restarted mid-run, and `loop.recover()` resumes it |
+| `cancelled` | The run's task was cancelled (`asyncio.CancelledError`) |
+| `error` | Internal error, stated in the reply |
 
 ### Durability
 
-A run survives a backend crash, except for a manager message still waiting in the in-memory inbox (`_inbox` in `loop.py`, [action item](ACTION_ITEMS.md#other-open-items)). Every message, tool call and result is stored in Postgres, and task-finished events are written to `agent_outbox` before delivery, then replayed after a restart. Runs cut off by a restart resume through `loop.recover()`, which marks calls that never returned as interrupted with unknown effect, expires pending approvals and tells the agent to re-check state.
-
-Two defaults changed because of measured failures. `agent_max_iterations` was 40 until one run in the long cases used 91 model calls, so it became 200 ([long cases](evaluation.md#long-cases-seed-0-benchmark-v11-2026-12-03)). `tote_return_attempts` exists because the stress gate found failed move and return tasks leaving units in the robot tote; any failed task now returns what it carries and escalates `tote_stuck` after the configured attempts ([run 1 fixes](evaluation.md#run-1-seed-0-before-the-fixes-2026-12-02)).
+A crash loses almost nothing. Every message, tool call, and result is stored in Postgres, and task-finished events are written to `agent_outbox` before delivery and replayed after a restart. The one loss is a manager message still waiting in the in-memory inbox (`_inbox` in `loop.py`). After a restart, `loop.recover()` resumes cut-off runs: it marks calls that never returned as interrupted, with unknown effect, expires pending approvals, and tells the agent to re-check state.
 
 ## Observed runtime failures
 
-Three failures have been measured in benchmark runs, and only the first is fixed. Each is listed with its evidence, so new failure modes are added here only once a run shows them.
+Benchmark runs showed four failures.
 
-| Failure | Evidence | Status |
-|---|---|---|
-| Run hit the iteration cap | One long-case run used 91 model calls against the old limit of 40 | Fixed: `agent_max_iterations` raised to 200 |
-| Repeat-call loops | Identical calls 2–3× in most cases, and 163 identical `inspect_stock` calls that timed out `second-wave-long` | Open: `H6` made loops longer and is off ([negative result](evaluation.md#negative-result-h6-repeat-guard)) |
-| Short order flagged while a lower-priority order holds its stock | The most common failed check, passing in 58% of run 4 runs | Improved by richer replan messages, still the main failure ([evaluation](evaluation.md#what-brought-the-improvement)) |
+- **Iteration cap:** a long-case run hit the original cap of 40 model calls, fixed by raising `agent_max_iterations` to 200.
+- **Stuck tote:** failed move and return tasks left units in the robot tote. Any failed task now returns what it carries and escalates `tote_stuck` after `tote_return_attempts` attempts.
+- **Repeated calls:** one long case timed out after calling `inspect_stock` the same way over a hundred times. This is still open. The `H6` repeat guard made loops longer, so it is off.
+- **Flagging a short order:** the most common failure, where a lower-priority order holds the stock, which richer replan messages improved but did not remove.
 
-Compaction drift has not been observed on the Shift Benchmark because compaction never fired there ([context management](#5-context-management)).
+One expected failure has not appeared: compaction drift, because compaction never fired on the Shift Benchmark ([context management](#5-context-management)).
 
 ## Settings reference
 
@@ -400,13 +361,13 @@ Every value below is read from `backend/tunables.yaml`. Environment variables ov
 
 | Setting | Default | Effect |
 |---|---|---|
-| `agent_max_iterations` | 200 | Model calls per run before `step_limit` (40 until the long cases) |
+| `agent_max_iterations` | 200 | Model calls per run before `step_limit` |
 | `agent_temperature` | 0.2 | Sampling temperature for agent calls |
 | `llm_thinking`, `llm_thinking_budget` | false, null | Thinking mode and its per-call token cap |
 | `harness_plan` … `harness_auto_close` | true | `H1`–`H5` ([components](agent_design.md#harness)) |
 | `harness_repeat_guard` | false | `H6`, off after its [negative result](evaluation.md#negative-result-h6-repeat-guard) |
 | `llm_context_tokens`, `compaction_threshold` | 32768, 0.8 | Compaction starts at 80% of the context |
-| `compaction_tokens` | null (off) | Fixed token threshold that overrides `compaction_threshold`. `eval/tunables/compaction-12k.yaml` sets 12000 to force compaction, which never fired at the 32k default |
+| `compaction_tokens` | null (off) | Fixed token threshold that overrides `compaction_threshold`. `eval/tunables/compaction-12k.yaml` sets 12000 to force compaction |
 | `stall_tool_calls` | 3 | Tool calls without subgoal progress before a replan (needs `H4`) |
 | `agent_token_budget`, `agent_time_budget_s` | 0 (off) | Clean stop with a reason when exceeded |
 | Tool calls, runs per conversation | No cap | Each model call may issue several tool calls, and each `[SYSTEM EVENT]` starts a fresh run with a new `agent_max_iterations` |
