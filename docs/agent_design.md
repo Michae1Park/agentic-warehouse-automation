@@ -1,36 +1,34 @@
 # Agent Design
 
-The warehouse agent is one LLM inside a harness, and the boundary between them is the main design decision. The model makes every decision that weighs one order against another, while the harness, the tools and the executor do everything else. That boundary lets the [benchmark](benchmark.md) score the model's judgment rather than code that quietly decides for it. An earlier tool layer with a built-in allocation solver earned perfect scores the model had not earned ([how the design got here](#how-the-design-got-here)).
+The warehouse agent is a single LLM inside a harness, and the boundary between them is the central design decision. The model makes every trade-off that weighs one order against another, while the harness, tools, executor, and database handle everything else. That split lets the [benchmark](benchmark.md) evaluate the model's judgment rather than code that quietly decides for it. An earlier tool layer with a built-in allocation solver produced scores the model hadn't earned on its own ([how the design got here](#how-the-design-got-here)).
 
-Take the benchmark's [`rush-order` case](benchmark.md#cases). A priority-1 order arrives for a product whose stock a lower-priority order, not yet started, has already reserved. The model must decide whether to take that stock for the rush order, discover that the bin the records call full is empty, and confirm at the end that the right orders shipped. Each section below covers one part the model relies on to do that: the state it reads, the model itself, the harness that keeps it on plan, the prompt that states the rules, and the guardrails that limit what it may touch.
-
-This document describes the parts and why they are shaped this way. [Control flow](control_flow.md) follows them through a run step by step. Code paths, tables and flags are in the [reference](#reference) at the end.
+Consider the benchmark's [`rush-order` case](benchmark.md#cases): a priority-1 order arrives for an item already reserved by an unstarted, lower-priority order. The model has to decide whether to reallocate that stock, discover that a bin marked full in the records is actually empty, and verify at the end that the right orders shipped. The sections that follow cover what shapes that decision (state, model, harness, prompt contract, and guardrails), alongside step-by-step walkthroughs in [Control flow](control_flow.md) and code and schema details in the [reference](#reference).
 
 ## Architecture
 
-The harness sits at the center: every manager message and robot event arrives there, and everything else is called by it or reports back to it. The model is stateless and forgets everything between calls, and Postgres is the only memory, so the harness is the one component that talks to both. Tool handlers read and write the database and queue robot work as task rows. The executor picks those rows up on its own loop, drives the robot and reports back through the harness.
+The harness sits at the center: every manager message and robot event arrives there, and it is the only component that talks to the model. The model is stateless between calls and Postgres holds the only persistent memory, so the harness rebuilds each request from the database. Tool handlers read and write warehouse state and queue robot work as task rows. The executor polls those rows on its own loop and drives the robot. When a task finishes, pauses or fails, it leaves an event in the outbox, and the harness picks it up to start the next run.
 
-The diagram numbers each link, and the table below it gives what each link carries.
+The diagram numbers each link, and the table below lists what each link carries.
 
 ```
                                   Manager (chat UI)
                                          │ ▲
                                          │ │  ① query in
                                          ▼ │  ⑧ final reply out
-┌────────────────┐       ┌────────────────────────────────┐       ┌───────────────────┐
-│ Postgres       │  ②    │ HARNESS  (agent/loop.py)       │  ③    │ vLLM (Qwen)       │
-│                │◄─────►│ ENTRY POINT and main loop      │◄─────►│ stateless         │
-│ agent_messages │       │ builds requests, gates tools,  │       │                   │
-│ agent_plans    │       │ verifies, ends the run         │       └───────────────────┘
-│ agent_subgoals │       └───────────────┬─┬──────────────┘
-│ orders, stock  │                       │ │
-│ tasks          │                       │ │  ④ tool call ▼   result ▲
-│ agent_outbox   │                       ▼ ▲
-│ agent_spans    │       ┌───────────────┴─┴──────────────┐
-│                │  ⑤    │ Tool handlers                  │
+┌─ Postgres ─────┐       ┌────────────────────────────────┐       ┌───────────────────┐
+│ agent_* tables │  ②    │ HARNESS  (agent/loop.py)       │  ③    │ vLLM (Qwen)       │
+│  messages      │◄─────►│ entry point and main loop      │◄─────►│ stateless         │
+│  plans         │       │ builds requests, gates tools,  │       │                   │
+│  subgoals      │       │ verifies, ends the run         │       └───────────────────┘
+│  spans, events │       └───────────────┬─┬──────────────┘
+│                │                       │ │
+│ warehouse      │                       │ │  ④ tool call ▼   result ▲
+│  orders, stock │                       ▼ ▲
+│  tasks         │       ┌───────────────┴─┴──────────────┐
+│  exceptions    │  ⑤    │ Tool handlers                  │
 │                │◄─────►│ one order, bin or SKU per call │
-│                │       └────────────────────────────────┘
-│                │
+│ handoff        │       └────────────────────────────────┘
+│  agent_outbox  │
 │                │       ┌────────────────────────────────┐       ┌───────────────────┐
 │                │  ⑥    │ Executor                       │  ⑦    │ Robot             │
 │                │◄─────►│ polls tasks every 0.5 s        │◄─────►│ mock or Isaac Sim │
@@ -40,11 +38,11 @@ The diagram numbers each link, and the table below it gives what each link carri
 | # | Link | Carries |
 |---|---|---|
 | ① | Manager → harness | The query that starts a run |
-| ② | Harness ↔ Postgres | Reads history, plan and subgoal statuses to build each request. Writes every message, plan change, span and harness event |
-| ③ | Harness ↔ vLLM | Sends system prompt + history + `[HARNESS PLAN]` + tool schemas on every call. Receives one `assistant` message: text or `tool_calls` |
-| ④ | Harness ↔ tool handlers | Runs the requested call after the guard and plan gate. Gets back a result wrapped as `{"data": ...}` |
+| ② | Harness ↔ Postgres | Reads history, plan and subgoal statuses to build requests. Writes messages, plan updates, spans and harness events, all in the `agent_*` tables. Subgoal checks also read warehouse tables, but the harness never writes them |
+| ③ | Harness ↔ vLLM | Sends system prompt, history, `[HARNESS PLAN]` and tool schemas on each call. Receives one `assistant` message: text or `tool_calls` |
+| ④ | Harness ↔ tool handlers | Sends a tool call once it passes the guard and plan gate. Gets back the result wrapped as `{"data": ...}`, or the refusal or error text if the call was refused or failed |
 | ⑤ | Tool handlers ↔ Postgres | Reads and writes warehouse state, and inserts robot tasks into `tasks` |
-| ⑥ | Executor ↔ Postgres | Polls `tasks` every 0.5 s, claims the next queued task and records each step. On finish, pause or failure, its `on_task_finished` hook (harness code) writes a `[SYSTEM EVENT]` to `agent_outbox`, which starts the next run once any active run has ended |
+| ⑥ | Executor ↔ Postgres | Polls `tasks` every 0.5 s, claims queued work and records step progress. When a task finishes, pauses or fails, its `on_task_finished` hook (harness code) writes a `[SYSTEM EVENT]` to `agent_outbox`, the handoff that starts the next run once any active run has ended |
 | ⑦ | Executor ↔ robot | Runs task steps. The robot returns pick and navigation outcomes |
 | ⑧ | Harness → manager | The final reply when the run ends |
 
