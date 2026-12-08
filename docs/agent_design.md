@@ -157,22 +157,22 @@ Tools without an explicit tier in `guard.py` fall back to `read`. The order of c
 
 ## How the design got here
 
-The current tool layer is the third version, and each earlier version was replaced because of a measured or observed failure. Each change moved a decision back into the model.
+The current tool layer is the third version, and each earlier version was replaced after a measured or observed failure. Together, the revisions cut tool-selection noise and moved decisions back into the model.
 
-The first version exposed about 25 small single-step tools, shown in groups that opened on demand, alongside larger multi-step tools. The model faced too many choices per turn and built long call chains. v2 turned the small tools into internal steps and exposed 10 larger tools with a consistent result format, reason codes, safe re-calls and argument-aware approval.
+The first version exposed about 25 small single-step tools, shown in groups that opened on demand, alongside larger multi-step tools. The model faced too many choices per turn and built long call chains. v2 folded the small tools into internal steps and exposed 10 larger tools with a consistent result format, reason codes, safe re-calls, and argument-aware approval.
 
-v2 kept the `plan_shift` solver inside `fulfill_orders`, `close_shift`, `get_shift_state` and the plan template, and that solver turned out to be doing the allocation. On the v1 `stress_xl` shift, the agent without a solver passed 1 of 10 runs with or without the harness, while the solver configuration passed 10 of 10 ([v1 evaluation](benchmark.md#why-a-new-benchmark)). The harness had fixed follow-through but not judgment. v3 removed `plan_shift`, `decide`, `allocate_preview` and the shift closer, made every tool a generic one-item workflow, and replaced the v1 evaluations with the [Shift Benchmark](benchmark.md), which scores the agent alone.
+v2 gave the agent 10 tools, but the allocation logic was still hidden inside them, in the code that runs when a tool is called. A solver called `plan_shift` decided which orders got scarce stock, which lower-priority orders to take stock back from, and which orders to flag as unfillable. It ran inside the tool that ships orders, and the tools that report the shift state and close the shift, along with the plan template, showed the model the solver's answer. So the solver, not the model, was making the judgment calls. In the first evaluation round, the agent without a solver mostly failed the long static shift with or without the harness, while the solver configuration passed every run ([why a new benchmark](benchmark.md#why-a-new-benchmark)). The harness fixed follow-through, not judgment. v3 removed the solver and its helpers, turned every tool into a generic one-item workflow, and replaced the first evaluation round with the [Shift Benchmark](benchmark.md), which scores the agent alone.
 
-Other designs were tried and dropped along the way. Step-by-step recipes in the prompt were cut for the same reason as the solver. Thinking mode and the `H6` repeat guard each cost time without improving correctness.
+Other designs were tried and dropped along the way. Step-by-step recipes in the prompt were cut for the same reason as the solver, while thinking mode and the `H6` repeat guard each added time without improving correctness.
 
-| Design | Shape | Why dropped |
+| Design | Shape | Outcome / why dropped |
 |---|---|---|
 | v1 tools | About 25 small single-step tools in on-demand groups, alongside larger multi-step tools | Too many choices per turn, long call chains |
-| v2 tools (2026-12-02) | 10 larger tools with consistent results, reason codes, safe re-calls | The `plan_shift` solver inside them was doing the allocation |
+| v2 tools | 10 larger tools with consistent results, reason codes, and safe re-calls | The `plan_shift` solver inside them was doing the allocation |
 | v3 tools (current) | Solver removed, every tool a generic one-item workflow | Current baseline |
 | Recipe prompts | Step-by-step workflows in the system prompt | Made decisions the benchmark meant to score |
-| Thinking mode | 128 and 256 tokens per call | 1.7× slower, no check moved |
-| `H6` repeat guard | Refuse identical calls while state is unchanged | Longer loops, +58% model calls |
+| Thinking mode | Per-call reasoning budgets | Slower, and no check moved |
+| `H6` repeat guard | Refuse identical calls while state is unchanged | Longer retry loops, more model calls |
 
 ## Reference
 
