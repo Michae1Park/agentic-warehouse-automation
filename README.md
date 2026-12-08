@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/35e3509d-06a5-4827-b66c-7658805ae128
 
 <p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin (the Operations page tracks orders only, so the count shows up under Exceptions)</sub><br></p>
 
-https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
+https://github.com/user-attachments/assets/4df5c055-6af9-4b37-ae2b-b3e9a8d8da25
 
 <br>
 
