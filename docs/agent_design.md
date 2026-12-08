@@ -176,44 +176,43 @@ Other designs were tried and dropped along the way. Step-by-step recipes in the 
 
 ## Reference
 
-Code locations, tables, harness flags and the way to run an ablation, for readers tracing claims into the code.
+Code locations, database tables, and harness flags, for readers tracing claims into the code. Paths are under `backend/app/`.
 
 | Layer | Role | Code |
 |---|---|---|
-| Model | Qwen3.8-27B FP8 on local vLLM ([Model](#model)) | `agent/loop.py`, `docker-compose.yml` |
+| Model | Qwen3.8-27B FP8 on local vLLM ([Model](#model)) | `docker-compose.yml` |
 | Agent loop | One run per message: call the model, run its tool calls, append results, repeat until it answers without tools | `agent/loop.py` |
-| Harness | Plan, replan triggers, final review, compaction and re-anchoring | `agent/harness/` |
-| Tools | 10 generic tools in 4 domains, one order, bin or SKU per call | `agent/tools/` |
-| Guard | Permission tiers, argument-aware approval, prompt-injection defense | `agent/guard.py` |
-| Warehouse service | Reservations, routing, cross-dock (sending received stock straight to an outgoing order), reallocation, requeue (moving an order back in line), holds, quarantine (isolating suspect stock), returns | `warehouse.py`, `shift.py` |
-| Executor | Persistent task state machine that runs robot steps and emits task-finished events ([README](../README.md#architecture)) | `executor.py` |
+| Harness | Plan, replan triggers, final review, compaction, re-anchoring | `agent/harness/` |
+| Tools | 10 generic tools in 4 domains, one order, bin, or SKU per call | `agent/tools/` |
+| Guard | Permission tiers, argument-aware approval (`GET/POST /api/agent/approvals`), prompt-injection defense | `agent/guard.py` |
+| Warehouse service | Reservations, routing, requeue, holds, bin quarantine, returns | `warehouse.py`, `shift.py` |
+| Executor | Task state machine that runs robot steps and emits task-finished events ([README](../README.md#architecture)) | `executor.py` |
 | Robot | Mock robot with fault injection, or Isaac Sim 5.1 (`ISAAC_URL`) | `robot/`, `sim/world.py` |
-| Perception | Same Qwen model with images: bin checks, outbound tote audit, locating objects in the image | `perception.py` |
+| Perception | The same Qwen model with images: bin checks, outbound tote audit, locating objects | `perception.py` |
 | Tracing | Spans in `agent_spans`, optional OpenTelemetry export (`OTEL_ENDPOINT`) | `agent/trace.py` |
-| Approvals | `GET/POST /api/agent/approvals`, approval card in the chat UI | `agent/guard.py` |
 
 | Table | Holds |
 |---|---|
-| `agent_messages` | Every chat message, tool call and tool result |
+| `agent_messages` | Every chat message, tool call, and tool result |
 | `agent_plans`, `agent_subgoals` | The current plan and its subgoals with their checks |
 | `agent_outbox` | Task-finished `[SYSTEM EVENT]` messages, written before delivery so they survive a restart |
-| `agent_spans` | Trace records: one per run, LLM call, tool call, internal step, approval and harness event |
+| `agent_spans` | Trace records: runs, LLM calls, tool calls, internal steps, approvals, and harness events |
 | `agent_runs` | One row per run with its `stop_reason` |
-| `agent_harness_events` | Replans, reviews, compactions and unresolved items |
+| `agent_harness_events` | Replans, reviews, compactions, and unresolved items |
 | `agent_approvals` | Approval requests and operator decisions |
 
 ### Harness flags
 
-To run an ablation, copy `tunables.yaml`, flip a flag and pass the copy to `eval/benchmark.py --tunables`. The effective values are saved per run as `tunables.json`, and every other setting is listed in [control flow](control_flow.md#settings-reference).
+To switch a component off, copy `backend/tunables.yaml`, flip its flag, and pass the copy to `eval/benchmark.py --tunables`. Each run saves its effective values as `tunables.json`. Every other setting is in the [settings reference](control_flow.md#settings-reference).
 
-| Flag | Component | Gated in |
+| Flag | Component | Code (`agent/`) |
 |---|---|---|
-| `harness_plan` | `H1`: plan, `[HARNESS PLAN]` message, plan gate | `agent/loop.py`, `harness/decomposition.py` |
-| `harness_reanchor` | `H2`: re-anchoring after compaction | `harness/memory.py` |
-| `harness_checks` | `H3`: subgoal checks and final review (needs `H1`) | `harness/decomposition.py`, `harness/verification.py` |
-| `harness_replan` | `H4`: replan triggers. `stall_tool_calls` applies only with it | `harness/feedback.py` |
-| `harness_auto_close` | `H5`: auto-close of subgoals whose check passes | `harness/verification.py` |
-| `harness_repeat_guard` | `H6`: repeat guard. **Off** | `harness/repeats.py` |
+| `harness_plan` | `H1` Plan | `loop.py`, `harness/decomposition.py` |
+| `harness_reanchor` | `H2` Re-anchoring | `harness/memory.py` |
+| `harness_checks` | `H3` Checks and final review (needs `H1`) | `harness/decomposition.py`, `harness/verification.py` |
+| `harness_replan` | `H4` Replanning (`stall_tool_calls` applies only with it) | `harness/feedback.py` |
+| `harness_auto_close` | `H5` Auto-close | `harness/verification.py` |
+| `harness_repeat_guard` | `H6` Repeat guard (off by default) | `harness/repeats.py` |
 
 ---
 
