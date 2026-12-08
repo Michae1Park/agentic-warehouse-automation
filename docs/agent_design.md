@@ -99,22 +99,22 @@ Temperature is 0.2, low enough for repeatable runs but not zero. A seed fixes th
 
 ## Harness
 
-The harness supplies the structure a model loses over a long shift. Without it, the agent on the earlier static benchmark forgot to flag orders it could not fill, dispatched orders that could not be picked and left received stock unshelved. With it, every one of those bookkeeping checks reached 10 of 10. What the harness did not fix was priority, which is a judgment the harness deliberately leaves to the model.
+The harness supplies the structure a model loses over a long shift. On the earlier static benchmark it fixed follow-through, such as flagging orders that cannot ship, but not priority, which it deliberately leaves to the model ([ablations](evaluation.md#harness-components-stress_xl-tools-v0)).
 
-The harness has six components, and each can be switched off so an ablation can measure what it contributes. The plan (`H1`) carries the rest. Checks and the final review (`H3`) need a plan, and replanning (`H4`) and auto-close (`H5`) act on its subgoals, so turning `H1` off turns off the whole harness in practice. `H1`–`H5` are on in every benchmark run.
+The harness has six components, each switchable for ablations. The plan (`H1`) carries the rest: checks and the final review (`H3`) require a plan, and replanning (`H4`) and auto-close (`H5`) operate on its subgoals, so disabling `H1` disables most of the harness in practice. `H1`–`H5` are enabled in every benchmark run.
 
-`H6` is the one component tried and dropped. It was added to stop repeat-call loops after one long run repeated the same `inspect_stock` call 163 times and timed out. Refusing the repeated call made the agent retry harder instead of moving on, raising model calls by 58% and wall time by 45% with no gain in correctness, so it stays off ([negative result](evaluation.md#negative-result-h6-repeat-guard)).
+`H6` is the one component tested and dropped. It was added to stop repeat-call loops, but refusing a repeated call made the agent retry harder instead of changing course, and it did not improve correctness ([negative result](evaluation.md#negative-result-h6-repeat-guard)).
 
-| Component | What it does | Why it exists | Measured effect (earlier static benchmark) |
+| Component | What it does | Why it exists | Effect ([ablations](evaluation.md#ablations)) |
 |---|---|---|---|
-| `H1` Plan | A list of end states, each with a database check, shown on every call as `[HARNESS PLAN]`. Robot tools are refused until it exists | Gives the model a goal it cannot lose | Without it, flagging unfilled orders fell from 10/10 to 2/5 |
-| `H2` Re-anchoring | After compaction, restates the request, manager messages, a fresh database snapshot and the plan | Compaction drops details the model still needs | Without it, 2 of 5 runs timed out after losing track of state |
-| `H3` Checks and final review | Refuses to end the run while a subgoal fails its check, unless the agent explains why | The model's "I'm done" is a claim, not a fact | Added calls without moving the pass rate alone |
-| `H4` Replanning | Forces a plan revision when results contradict the plan or progress stalls | A plan that no longer matches the warehouse misleads every later call | Added calls without moving the pass rate alone |
-| `H5` Auto-close | Marks subgoals done when their check passes | Removes manual bookkeeping calls | Saved about 13% of tool calls |
-| `H6` Repeat guard | Refuses an identical call while state and plan are unchanged | Stop repeat-call loops | Off: +58% model calls, +45% wall time, no gain |
+| `H1` Plan | Maintains end states with database checks, shown on every call as `[HARNESS PLAN]`. Robot tools are refused until a plan exists | Gives the model a goal it cannot lose | Carries the rest. Without it, unfilled orders went unflagged far more often |
+| `H2` Re-anchoring | After compaction, restates the request, manager messages, a fresh database snapshot, and the plan | Compaction drops details the model still needs | Prevents timeouts after state is lost in compaction |
+| `H3` Checks and final review | Refuses to end the run while a subgoal fails its check, unless the agent explains why | The model's "I'm done" is a claim, not a fact | No change in pass rate |
+| `H4` Replanning | Forces a plan revision when results contradict the plan or progress stalls | A plan that no longer matches the warehouse misleads every later call | No change in pass rate, and more tool calls |
+| `H5` Auto-close | Marks subgoals done when their check passes | Removes manual bookkeeping calls | Fewer tool calls |
+| `H6` Repeat guard | Refuses an identical call while state and plan are unchanged | Stops repeat-call loops | Dropped: more model calls and wall time, no gain |
 
-The harness also cost time. On that benchmark it raised tool calls from 101 to 171 per shift and wall time from 5 to 14 minutes. The `H1`–`H5` ablation has not yet been rerun on the Shift Benchmark ([action items](ACTION_ITEMS.md#open-work)).
+The harness also adds tool calls and wall time. The `H1`–`H5` ablation was not rerun on the Shift Benchmark, so per-component impact there is untested ([limitations](evaluation.md#limitations-and-next-steps)).
 
 ## Prompt contract
 
