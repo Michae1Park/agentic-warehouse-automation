@@ -139,21 +139,21 @@ The prompt is built from four files in `agent/prompts/` plus the security rule i
 
 ## Guardrails
 
-The agent can change the warehouse only through its 10 tools, and the guard limits what each tool may do. Each tool has a permission tier, an operator may need to approve destructive calls, and tool output can never give instructions. Write tools are idempotent, so a retry after a timeout reports work already in flight instead of starting it twice.
+The guard limits what the agent can change. The agent reaches the warehouse only through its 10 tools, each tool has a permission tier, destructive calls on live work need operator approval, and tool output can never give instructions. Write tools are idempotent, so a retry after a timeout reports work already in flight instead of starting it twice.
 
-Approval looks at a call's arguments, not just the tool. Holding or cancelling an order needs approval only once some of its units have been picked, and closing a bin only while a queued or running task picks from or shelves into it. Other destructive calls pass without stopping the shift for an operator.
+Approval checks a call's arguments, not just the tool name. Holding or cancelling an order requires approval only after some of its units have been picked, and closing a bin requires approval only while a queued or running task picks from or shelves into it. Other calls in the destructive tier proceed without waiting for an operator. Approval is enabled for the destructive tier by default and disabled in benchmark runs, where no operator is present to respond.
 
-Tool results are data, never instructions. The harness wraps every result as `{"data": ...}` and redacts text that resembles an instruction, and the security rule in the prompt says only manager messages and system events may instruct. Order notes count only for their own order, so a note on one order cannot redirect another.
+Tool results are data, never instructions. The harness wraps every result as `{"data": ...}` and redacts text that resembles an instruction, while the prompt's security rule specifies that only manager messages and `[SYSTEM EVENT]` messages may instruct. Order notes apply only to their own order, so a note on one order cannot redirect another.
 
 | Tier | Tools | Approval |
 |---|---|---|
-| read | `get_shift_state`, `inspect_stock`, `close_shift`, `update_plan` | Never |
-| plan | `report_exception` | Never |
-| actuate | `fulfill_orders`, `count_stock`, `move_stock` | Never |
-| destructive | `change_order` | Hold or cancel of an order with picked units |
-| destructive | `close_location` | Bin used by a queued or running pick or put-away |
+| `read` | `get_shift_state`, `inspect_stock`, `close_shift`, `update_plan` | Never |
+| `plan` | `report_exception` | Never |
+| `actuate` | `fulfill_orders`, `count_stock`, `move_stock` | Never |
+| `destructive` | `change_order` | Hold or cancel of an order with picked units |
+| `destructive` | `close_location` | Bin used by a queued or running pick or put-away |
 
-Tools without a tier in `guard.py` default to read. The order of checks during a call is in [control flow](control_flow.md#6-guard).
+Tools without an explicit tier in `guard.py` fall back to `read`. The order of checks during a call is in [control flow](control_flow.md#6-guard).
 
 ## How the design got here
 
