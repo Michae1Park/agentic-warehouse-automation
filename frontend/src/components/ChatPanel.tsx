@@ -10,6 +10,7 @@ type Message = {
   content: string;
   tool_calls?: ToolCall[];
   name?: string;
+  tool_call_id?: string;
   run_id?: number | null;
 };
 type Approval = { id: number; tool: string; arguments: Record<string, unknown> };
@@ -131,7 +132,23 @@ function replanNote(content: string): string | null {
   return `Re-planning: ${note}${covered?.includes("free stock covers it") ? ", free stock covers it" : ""}`;
 }
 
-function visibleMessages(messages: Message[]) {
+function failedCallIds(messages: Message[]) {
+  return new Set(
+    messages
+      .filter((m) => m.role === "tool" && m.tool_call_id && m.content.trimStart().startsWith('{"error"'))
+      .map((m) => m.tool_call_id!),
+  );
+}
+
+function withoutFailedCalls(messages: Message[]) {
+  const failed = failedCallIds(messages);
+  return messages
+    .map((m) => (m.tool_calls?.length ? { ...m, tool_calls: m.tool_calls.filter((c) => !failed.has(c.id)) } : m))
+    .filter((m) => m.role !== "assistant" || m.content || m.tool_calls === undefined || m.tool_calls.length > 0);
+}
+
+function visibleMessages(all: Message[]) {
+  const messages = withoutFailedCalls(all);
   let lastText = "";
   return messages.filter((m) => {
     if (m.role === "user" && m.content.startsWith(HARNESS)) return replanNote(m.content) !== null;
@@ -274,7 +291,7 @@ export default function ChatPanel() {
             </div>
           )}
           {visibleMessages(messages).map((m) => (
-            <MessageView key={m.id} message={m} onTrace={finalOfRun(messages, messages.indexOf(m)) ? setTraceRun : undefined} />
+            <MessageView key={m.id} message={m} onTrace={finalOfRun(messages, messages.findIndex((x) => x.id === m.id)) ? setTraceRun : undefined} />
           ))}
           {approvals.map((a) => (
             <ApprovalCard key={a.id} approval={a} />
