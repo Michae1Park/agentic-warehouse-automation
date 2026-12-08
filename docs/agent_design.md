@@ -62,20 +62,20 @@ Postgres, the executor, and the robot make no decisions: they store state and ex
 
 ## State model
 
-The model holds no state that matters. Stock changes while it is thinking, robot tasks finish between its calls, and a later run may start hours after an earlier one, so any number it saw earlier in the conversation may be stale. The agent therefore re-reads state before deciding, and the harness never trusts the model's account of what is done. Every subgoal has a database check, and the harness runs those checks itself.
+The model holds no authoritative state. Stock changes while it is thinking, robot tasks finish between its calls, and a later run may start hours after an earlier one, so any figure it saw earlier in the conversation may be stale. The agent therefore re-reads state before deciding, and the harness never trusts the model's claims about what is done. Every subgoal has a database check that the harness runs itself.
 
-State falls into three kinds, each with one home. Warehouse state (orders, stock, tasks, exceptions) lives in its own tables and changes only through tool handlers and the executor. Agent state (the conversation, the plan and its subgoals) lives in the `agent_*` tables and is reloaded at the start of every run. The working context sent to the model is rebuilt from both on every call, including a fresh `[HARNESS PLAN]` that is never stored.
+State lives in two places. Warehouse state (orders, stock, tasks, exceptions) is in the warehouse tables and changes only through tool handlers and the executor. Agent state (the conversation, the plan and its subgoals) is in the `agent_*` tables. On every model call the harness rebuilds the context from both and adds a fresh `[HARNESS PLAN]` that is never stored.
 
-There is no memory across shifts, by design. The warehouse changes too much between shifts for past episodes to be reliable, and the database already holds the current truth. When a long conversation outgrows the context, the harness compresses old history and restates the plan and a fresh database snapshot ([context management](control_flow.md#5-context-management)).
+There is no memory across shifts, by design. Warehouse conditions change too much for past episodes to stay reliable, and the database already holds the current truth. When a long conversation outgrows the context window, the harness compresses older history and restates the plan with a fresh database snapshot ([context management](control_flow.md#5-context-management)).
 
-| State | Lives in | Written by | Read by the model through |
-|---|---|---|---|
-| Orders, stock, bins | `orders`, `order_lines`, `inventory`, `locations` | Tool handlers, executor | Read tools (`get_shift_state`, `inspect_stock`) |
-| Robot work | `tasks`, `task_steps` | Tool handlers (queue), executor (progress) | `[SYSTEM EVENT]` messages, tool results |
-| Exceptions | `exceptions` | `report_exception`, executor, final review | `get_shift_state`, `close_shift` |
-| Conversation | `agent_messages` | Harness | History in every request |
-| Plan | `agent_plans`, `agent_subgoals` | `update_plan`, auto-close, final review | `[HARNESS PLAN]` in every request |
-| Pending events | `agent_outbox` | Executor callback | Delivered as the next run's first message |
+| Kind | State | Lives in | Written by | Read by the model through |
+|---|---|---|---|---|
+| Warehouse | Orders, stock, bins | `orders`, `order_lines`, `inventory`, `locations` | Tool handlers, executor | Read tools (`get_shift_state`, `inspect_stock`) |
+| Warehouse | Robot work | `tasks`, `task_steps` | Tool handlers (queue), executor (progress) | `[SYSTEM EVENT]` messages, tool results |
+| Warehouse | Exceptions | `exceptions` | `report_exception`, executor, final review | `get_shift_state`, `close_shift` |
+| Agent | Conversation | `agent_messages` | Harness | History in every request |
+| Agent | Plan | `agent_plans`, `agent_subgoals` | `update_plan`, auto-close, final review | `[HARNESS PLAN]` in every request |
+| Agent | Pending events | `agent_outbox` | Executor's `on_task_finished` hook | Delivered as the next run's first message |
 
 ## Model
 
