@@ -34,6 +34,7 @@ These items do not block the benchmark work; the robotics track is paused while 
 - [ ] `unresolved_subgoal` exception repeats on every system event (7 identical rows in one shift)
 - [ ] End-of-shift demo take 5: after B-01-1 counted to 0, the agent moved the 2 free receiving SKU-1001 to B-01-1 before fixing 1044, then flagged 1044, requeued it and later picked it from B-01-1. Three extra mustard trips. Take 4 covered 1044 from receiving directly, so it is not consistent
 - [x] Isaac: mustard in the receiving tote was knocked flat by clutter dropped on top (9.6 cm wide lying down, gripper max 7.5 cm, 0 grasp options). With `--no-topple` pickables now stand in a spaced row on the robot side and clutter goes to the far side (4/4 picks at seed 0, was 1/4); a failed grasp also retries at ±10/±20 cm base offsets
+- [ ] **Operations page only counts orders:** Fulfilled, Completed and Awaiting fulfillment cover customer orders only, so a cycle count (inspection and relocation tasks, both succeeded) shows Fulfilled "—" and Completed (0). Add a "Tasks done" tile or a recent-tasks list so non-order work is visible (2026-12-08)
 - [ ] **MCP:** consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] **Compaction:** test H2 with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] **Triage variance:** don't refill a bin a count just corrected; guard against repeated identical lookups
