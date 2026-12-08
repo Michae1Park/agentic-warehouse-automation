@@ -26,7 +26,7 @@ Tested on deliberately challenging warehouse shifts with changing conditions and
 
 The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent).
 
-<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent ships 5 orders by priority, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
+<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent prioritizes 5 orders, ships 3 and flags the 2 it can't fill, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
 
 https://github.com/user-attachments/assets/5970d059-2b00-4b17-b532-f435479b4fe1
 
