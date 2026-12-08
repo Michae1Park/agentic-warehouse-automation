@@ -242,6 +242,18 @@ Every tool call passes four checks in a fixed order, and the first refusal retur
 
 After the tool runs, the result is wrapped as `{"data": ...}` and text resembling an instruction is redacted before it is saved and shown to the model.
 
+## A typical shift
+
+A full shift calls the tools in seven steps, and the agent's failures cluster in three of them. At step 4 it most often flags a short order and does not come back to it once stock frees up (`B1`). At step 5 it leaves failed robot tasks unhandled (`B5`), and at step 6 it leaves receiving stock behind (`B6`) ([error analysis](evaluation.md#error-analysis)).
+
+1. `get_shift_state(dispatch_location)` → read orders, notes, free stock.
+2. `update_plan create` → subgoals.
+3. `fulfill_orders(dispatch_location, [highest priority first …])`.
+4. On `short_stock`: `change_order requeue` a lower-priority holder, wait for stock, or `report_exception`.
+5. React to `[SYSTEM EVENT]`s: re-inspect, `fulfill_orders` again (resumes paused tasks), `count_stock` / `move_stock` for wrong records.
+6. `move_stock` surplus out of receiving.
+7. `close_shift(dispatch_location)` → resolve what it lists → final report.
+
 ## Worked example
 
 One shift usually spans several runs, and the robot works between them. In this example run 1 ships one order and flags another, the executor drives the robot while that run ends, and the robot's completion event starts run 2, which closes the shift. The data is illustrative; the message and result shapes are the real ones.
