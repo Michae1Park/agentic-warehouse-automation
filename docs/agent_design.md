@@ -48,18 +48,17 @@ The diagram numbers each link, and the table below lists what each link carries.
 
 ## Who owns what
 
-Each part owns one kind of work and none takes on another's, which keeps every judgment the benchmark measures inside the model. The "must not own" column matters as much as the "owns" column. Every earlier design that scored too well had moved a cross-order decision out of the model and into a tool or the prompt.
+Boundaries ensure every judgment call the benchmark tests is made by the model, not hard-coded into tools or prompts. The "must not own" column matters as much as the "owns" column: earlier designs that inflated scores had shifted cross-order decisions out of the model and into a tool or the prompt.
 
-The agent is a single model with no sub-agents. Each decision depends on the whole dock (which orders compete for which stock), so splitting that view across agents would hand a partial picture to each. Perception reuses the same model with camera images, called by the executor as a robot step rather than by the agent ([README](../README.md#design-principles)).
+The agent is a single model with no sub-agents. Multi-agent orchestration was out of scope for this system. Perception reuses the same model with camera images, invoked by the executor as a robot step rather than called by the agent ([README](../README.md#design-principles)).
 
 | Part | Owns | Must not own |
 |---|---|---|
-| Model | Cross-order decisions: which orders ship, who gets scarce stock, which lower-priority orders to take stock from, which to flag as unable to ship, what received stock to shelve, when the shift is done | Warehouse state, which it re-reads rather than remembers |
-| Harness | The plan, holding robot actions until a plan exists, verifying results against the database, forcing a new plan when results contradict it, ending the run | Choosing which order wins scarce stock |
-| Tools | One-item workflows that return facts and reason codes (short labels saying why a call was refused or failed) | Comparing orders or planning the shift |
-| Postgres | The only warehouse state, plus plans, messages and traces | Decisions |
-| Executor | Running queued robot tasks first in, first out, retrying picks and navigation, reporting when tasks finish, pause or fail | Deciding what work to queue, or its priority |
-| Robot | Physical task execution (mock or Isaac Sim) | Decisions |
+| Model | Cross-order trade-offs: which orders ship, who gets scarce stock, which lower-priority orders lose stock, which to flag as unfillable, what received stock to shelve, when the shift ends | Relying on memory instead of re-reading state |
+| Harness | Plan structure, holding robot actions until a plan exists, checking results against the database, forcing replans on contradictions or stalls, ending the run | Choosing which order wins scarce stock |
+| Tools | Single-subject actions returning facts and reason codes (short labels for refusals or failures) | Order comparisons or shift-level planning |
+
+Postgres, the executor, and the robot make no decisions: they store state and execute work.
 
 ## State model
 
