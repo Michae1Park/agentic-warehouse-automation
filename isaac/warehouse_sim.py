@@ -265,6 +265,7 @@ UPPER_HEAD_REACH = 0.6
 UPPER_HEAD_HEIGHT = 1.6
 COMFORT_REACH = 0.5
 REPOSITION_LIMIT = 0.3
+REPOSITION_NUDGES = (0.0, -0.1, 0.1, -0.2, 0.2)
 MIN_VISIBLE_POINTS = 40
 MAX_GRASP_WIDTH = 0.075
 ATTACH_MARGIN = 0.015
@@ -286,6 +287,7 @@ TOTE_WALL = 0.01
 TOTE_CLUTTER = ("009_gelatin_box", "061_foam_brick", "008_pudding_box", "010_potted_meat_can", "004_sugar_box",
                 "025_mug", "009_gelatin_box", "061_foam_brick")
 TOTE_LAYER = 4
+TOTE_FLOOR = 0.02
 PALLET_TOP = 0.211
 DECOR_TOTE_SCALE = np.array([2.6, 1.6, 1.0])
 DECOR_TOTE_SIZE = np.array([0.198, 0.296, 0.146]) * DECOR_TOTE_SCALE
@@ -1337,17 +1339,24 @@ class Warehouse:
 
     def fill_tote(self, base: np.ndarray, size: np.ndarray, items: list[Item], location_id: str | None) -> None:
         inner = size[:2] / 2 - 0.07
-        for order, item in enumerate(self.rng.permutation(len(items))):
-            layer = order // TOTE_LAYER
-            box = items[item]
+        standing = [b for b in items if args.no_topple and b.sku is not None and self.pickable(b.sku)]
+        rows = np.linspace(-inner[1], inner[1], len(standing)) if len(standing) > 1 else np.zeros(len(standing))
+        for box, y in zip(standing, rows):
             box.location_id = location_id
-            upright = args.no_topple and box.sku is not None and self.pickable(box.sku)
-            box.toppled = not upright and bool(self.rng.random() < 0.5) and box.size[0] <= MAX_GRASP_WIDTH
+            box.toppled = False
+            box.rest_on(base + np.array([-inner[0] * 0.6, y, TOTE_FLOOR]), 0.0)
+            self.set_dynamic(box, True)
+        loose = [b for b in items if b not in standing]
+        for order, item in enumerate(self.rng.permutation(len(loose))):
+            layer = order // TOTE_LAYER
+            box = loose[item]
+            box.location_id = location_id
+            box.toppled = bool(self.rng.random() < 0.5) and box.size[0] <= MAX_GRASP_WIDTH
             offset = self.rng.uniform(-inner, inner)
-            if upright:
-                offset[0] = -abs(offset[0])
+            if standing:
+                offset[0] = abs(offset[0]) * 0.8 + inner[0] * 0.2
             box.move(base + np.array([offset[0], offset[1], 0.08 + 0.06 * layer]), self.rng.uniform(-math.pi, math.pi))
-            tilt = euler_angles_to_quat(np.array([*(np.zeros(2) if upright else self.rng.uniform(-0.6, 0.6, 2)), 0.0]))
+            tilt = euler_angles_to_quat(np.array([*self.rng.uniform(-0.6, 0.6, 2), 0.0]))
             position, orientation = box.prim.get_world_pose()
             rotation = quat_to_rot_matrix(tilt) @ quat_to_rot_matrix(orientation)
             box.prim.set_world_pose(position, rot_matrix_to_quat(rotation))
@@ -2669,14 +2678,28 @@ class Commands:
             if error.code != "ik_failed":
                 raise
         local = self.w.to_base_frame(self.w.sync(box))
-        forward = float(np.clip(local[0] - ARM_MOUNT - COMFORT_REACH, -REPOSITION_LIMIT, REPOSITION_LIMIT))
-        target = self.w.base_target.copy()
-        heading = target[2]
-        target[:2] += np.array([math.cos(heading), math.sin(heading)]) * forward
-        target[:2] += np.array([-math.sin(heading), math.cos(heading)]) * float(local[1])
-        yield from self.move_arm(self.w.work_home, 40)
-        yield from self.drive_to(target)
-        yield from self.grasp_scripted(box)
+        start = self.w.base_target.copy()
+        heading = start[2]
+        ahead = np.array([math.cos(heading), math.sin(heading)])
+        left = np.array([-math.sin(heading), math.cos(heading)])
+        comfort = float(local[0] - ARM_MOUNT - COMFORT_REACH)
+        tried = set()
+        for nudge in REPOSITION_NUDGES:
+            forward = round(float(np.clip(comfort + nudge, -REPOSITION_LIMIT, REPOSITION_LIMIT)), 3)
+            if forward in tried:
+                continue
+            tried.add(forward)
+            target = start.copy()
+            target[:2] += ahead * forward + left * float(local[1])
+            yield from self.move_arm(self.w.work_home, 40)
+            yield from self.drive_to(target)
+            try:
+                yield from self.grasp_scripted(box)
+                return
+            except SimError as error:
+                if error.code != "ik_failed":
+                    raise
+        raise SimError("ik_failed", f"no reachable grasp for {box.sku} at {box.location_id} after repositioning")
 
     def grasp_scripted(self, box: Item):
         self.last_grasp = {}
