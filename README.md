@@ -28,7 +28,7 @@ The story of how the agent was built, broken and fixed is in the write-up: [*Str
 
 <p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent prioritizes 5 orders, ships 3 and flags the 2 it can't fill, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
 
-https://github.com/user-attachments/assets/5970d059-2b00-4b17-b532-f435479b4fe1
+https://github.com/user-attachments/assets/35e3509d-06a5-4827-b66c-7658805ae128
 
 <p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin</sub><br></p>
 
