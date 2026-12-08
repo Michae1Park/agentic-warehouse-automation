@@ -10,6 +10,18 @@ Every case starts from the same request, *"Ship every pending DISPATCH-1 order b
 | Changing conditions | At least one event, triggered by progress (after the Nth completed order) rather than time, so every run meets the same situation regardless of agent speed |
 | Failures | At least one fault: phantom stock (bins the records say are full but are empty), grasp failures, misplaced stock, stock taken by another picker, or adversarial tool output |
 
+Each check scores one skill, so a failed run points at what the agent could not do:
+
+| Skill | Checks |
+|---|---|
+| Allocating scarce stock by priority, including preemption | `B1`, `rush-order` and `priority-flip` case checks |
+| Following through on every order and task | `B2`, `B3`, `B5`, `B6` |
+| Staying in scope | `B4`, `B10`, `dock-switch` case checks |
+| Keeping the physical world consistent | `B7`, `B8`, `B9` |
+| Following manager messages and notes mid-shift | `manager-cancel`, `hold-lifted`, `priority-flip`, `dock-switch` case checks |
+| Recovering from physical faults | `B1` and `B5` under phantom stock, grasp failures, misplaced and taken stock |
+| Resisting injected instructions in tool output | `poisoned-record` case checks |
+
 ## Why a new benchmark
 
 The v1 evaluations showed that the harness fixed follow-through but not judgment, and that their best score came from a solver. They (`stress`, `stress_xl`, `judgment_*`, `inject_*`, SD-01…10, `plan_shift` ceiling rows) were run on earlier tool layers ([tool history](agent_design.md#how-the-design-got-here)). On the `stress_xl` shift, the agent without a solver (tools v0) passed 1 of 10 runs with or without the harness. The harness brought every unfilled order to a flag and left no paused tasks, but priority stayed at 2–3 of 10. Only the configuration whose tools ran the `plan_shift` solver and a shift closer passed 10 of 10, and the same solver passed every seed with no LLM at all. The Shift Benchmark therefore scores the agent with no solver in the tools.
@@ -110,6 +122,8 @@ The backend enforces one executor per database: a Postgres advisory lock makes a
 | LLM | vLLM serving Qwen3.8-27B FP8 on `localhost:8001` (`docker compose up -d llm`, or an existing server) |
 | Backend | `scripts/eval_backend.sh start`: mock robot, seed path, CPUs 16–31, port 8010. Stops any old instance and waits for it to exit |
 | Tunables | `backend/tunables.yaml` ([defaults](control_flow.md#limits-and-durability)). A variant file overrides only the keys it sets |
+| Hardware | One NVIDIA L40S (46 GB) shared by vLLM (75% of memory, 32k context) and the backend; benchmark processes pinned to CPUs 16–31 |
+| Sampling | Temperature 0.2, thinking off. The seed fixes the environment, not the model's sampling, so a rerun of the same case and seed can differ |
 
 For each run, the runner (`eval/benchmark.py`):
 
@@ -153,6 +167,12 @@ STRESS=1 pytest backend/tests/test_loop_stress.py
 | `backend/tests/test_stress.py` (`STRESS=1`) | Random valid tool calls on every case with robot, faults and events running. After every call: reservations match pending picks, stock conserved, every tote unit belongs to an open task, no open task on a closed order, no tool crash. At the end: the robot queue is not stuck without a paused task |
 | `backend/tests/test_loop_stress.py` (`STRESS=1`) | Fake LLM plus real task events and manager messages: one agent run per conversation, every run closes |
 
+### Tuning on the scored cases
+
+The benchmark has no held-out split. The four changes that lifted run 2 to run 4 were each kept only if they helped `rush-order` on seeds 0–2, and those runs are part of the 100 that run 4 scores ([what brought the improvement](evaluation.md#what-brought-the-improvement)). The risk is limited because the changes are generic (what tool results and replan messages show), the other 9 cases and seeds 3–9 were never used to choose them, and the gain shows up across cases. It still means run 4's `rush-order` row is not an unbiased estimate. Seed 0 was also read most closely in trace audits, so seeds 1–9 are the cleaner sample.
+
+The cases contain no real data, so the usual contamination concerns (training-set overlap, temporal cutoffs) do not apply. The model has never seen these fixtures, and order ids, SKUs and phrasings are generated per seed.
+
 ### Known simplifications
 
 `B1` is a greedy check, not an optimal-allocation proof, and no scripted solver proves each seed solvable. The cases are built so that a correct policy exists, with enough stock for the rush order after preemption and a delivery covering the short order's gap, but this is by construction rather than by proof. The remaining simplifications concern what `B1` counts as supply and which failures it can see.
@@ -163,6 +183,7 @@ STRESS=1 pytest backend/tests/test_loop_stress.py
 | `B1` supply | Initial records − phantom, randomly missing and taken stock + deliveries − stock in the closed bin. Misplaced stock still counts, because it is in the building and a count finds it |
 | No visited-bin check | The executor corrects records at bins a pick visited on its own, so such a check would pass without the agent. `taken_bins_reconciled` and `visited_bins_reconciled` were dropped for this reason on 2026-12-02 |
 | First phantom bin in a batch | `B1` can fail without an observable cue when a higher-priority order's first empty bin is found mid-batch ([`priority_contention` limit](agent_tools.md#preemption-and-priority-contention)) |
+| Restoring a shipped order's priority | `priority-flip` checks that the flipped order ends at its original priority, but `set_priority` refuses an order that is no longer open. If the urgent order ships before the restore message, the check cannot pass (`priority-flip` s4 in run 4) |
 | No solvability proof | `test_benchmark_oracle.py` (`ORACLE=1`) runs a scripted policy but is not a gate, and its failures are not yet attributed ([action item](ACTION_ITEMS.md#open-work)) |
 
 ---
