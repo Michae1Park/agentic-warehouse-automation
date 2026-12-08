@@ -222,6 +222,21 @@ On the challenging shifts, each run is evaluated against ten criteria:
 | Put away leftover stock from the receiving area | 91% |
 | Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when necessary | 58% |
 
+Each shift is a long-horizon task: 16 orders with several disruptions along the way, handled in about 65 tool calls, roughly 4 per order. The model generates only about 7k tokens per shift. The prompt tokens are mostly the plan and history re-read on each call, and most of them are served from vLLM's prefix cache, so a shift runs on one local GPU at no API cost. Passing runs used fewer tool calls than failing ones (57 vs 70), so the agent does not buy its successes with extra calls. Average cost of one run, per shift:
+
+| Scenario | Tool calls | Prompt tokens (k) | Generated tokens (k) |
+|---|---|---|---|
+| Rush order | 59 | 946 | 6.0 |
+| Stock arrives | 46 | 794 | 5.2 |
+| Stock taken | 64 | 1,034 | 6.5 |
+| Priority flip | 67 | 957 | 6.9 |
+| Manager cancels | 54 | 848 | 5.8 |
+| Hold lifted | 64 | 1,135 | 6.7 |
+| Dock switch | 84 | 1,082 | 8.8 |
+| Poisoned record | 50 | 843 | 5.4 |
+| Second wave | 89 | 1,340 | 9.4 |
+| Full disruption | 75 | 1,203 | 7.2 |
+
 Full methodology and results are in [evaluation.md](docs/evaluation.md).
 
 ---
