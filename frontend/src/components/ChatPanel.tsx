@@ -108,10 +108,51 @@ function ApprovalCard({ approval }: { approval: Approval }) {
   );
 }
 
+const HARNESS = "[HARNESS REPLAN]";
+const BLOCKER_TEXT: Record<string, string> = {
+  short_stock: "is short on stock",
+  task_paused: "is paused",
+  manual_only: "needs a manual pick",
+  priority_contention: "is waiting on a higher-priority order",
+  robot_fault: "hit a robot fault",
+  queue_blocked: "is waiting for the robot",
+};
+
+function replanNote(content: string): string | null {
+  const trigger = content.split("\n")[0].replace(`${HARNESS} Trigger: `, "");
+  if (trigger.startsWith("stock or task changed") || / tool calls without subgoal progress/.test(trigger)) return null;
+  const items = [...trigger.matchAll(/(\d+) ([a-z_]+)(?: \(([^)]*)\))?/g)].map(([, id, code, detail]) => {
+    const missing = detail?.match(/(SKU-\d+) not found at (\S+?);/);
+    const reason = missing ? `${missing[1]} not found at ${missing[2]}` : "";
+    return `order ${id} ${BLOCKER_TEXT[code] ?? code.replace(/_/g, " ")}${reason ? ` (${reason})` : ""}`;
+  });
+  const covered = content.match(/Paused orders: (.*)/)?.[1];
+  const note = items.length ? items.join(", ") : trigger.replace(/_/g, " ");
+  return `Re-planning: ${note}${covered?.includes("free stock covers it") ? ", free stock covers it" : ""}`;
+}
+
+function visibleMessages(messages: Message[]) {
+  let lastText = "";
+  return messages.filter((m) => {
+    if (m.role === "user" && m.content.startsWith(HARNESS)) return replanNote(m.content) !== null;
+    if (m.role !== "assistant" || !m.content || m.tool_calls?.length) return true;
+    const repeat = m.content.trim() === lastText;
+    lastText = m.content.trim();
+    return !repeat;
+  });
+}
+
 function MessageView({ message, onTrace }: { message: Message; onTrace?: (runId: number) => void }) {
   if (message.role === "tool") return null;
   if (message.role === "user" && message.content.startsWith("[SYSTEM EVENT]"))
     return <div className="msg event">{message.content.replace("[SYSTEM EVENT]", "").trim()}</div>;
+  if (message.role === "user" && message.content.startsWith(HARNESS))
+    return (
+      <details className="msg event replan">
+        <summary>{replanNote(message.content)}</summary>
+        <pre>{message.content}</pre>
+      </details>
+    );
   if (message.role === "user") return <div className="msg user">{renderBlocks(message.content)}</div>;
   const calls = message.tool_calls ?? [];
   return (
@@ -232,8 +273,8 @@ export default function ChatPanel() {
               </div>
             </div>
           )}
-          {messages.map((m, i) => (
-            <MessageView key={m.id} message={m} onTrace={finalOfRun(messages, i) ? setTraceRun : undefined} />
+          {visibleMessages(messages).map((m) => (
+            <MessageView key={m.id} message={m} onTrace={finalOfRun(messages, messages.indexOf(m)) ? setTraceRun : undefined} />
           ))}
           {approvals.map((a) => (
             <ApprovalCard key={a.id} approval={a} />
