@@ -30,7 +30,7 @@ The story of how the agent was built, broken and fixed is in the write-up: [*Str
 
 https://github.com/user-attachments/assets/35e3509d-06a5-4827-b66c-7658805ae128
 
-<p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin</sub><br></p>
+<p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin (the Operations page tracks orders only, so the count shows up under Exceptions)</sub><br></p>
 
 https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
 
