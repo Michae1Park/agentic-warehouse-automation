@@ -1,6 +1,6 @@
 # Evaluation
 
-Across seeds 0–9 the agent passes 37 of 100 standard-case runs. On seed 0 it went from 1 of 10 (run 2) to 6 of 10 (run 4) once the harness and tools named the lower-priority orders holding scarce stock. The priority check `B1` is still the main failure, passing in 58% of run 4 runs. Reading every failed run 4 trace shows why: the agent now preempts when the holders are named, but it rarely comes back to an order it has already flagged once stock frees up. Failed robot tasks left unhandled (`B5`), receiving stock not put away (`B6`) and missed manager instructions cause most of the rest. Stock conservation, exact picks, an empty robot tote and no unrequested cancel or hold (`B7`–`B10`) hold in every run.
+Across seeds 0–9 the agent passes 37 of 100 standard-case runs. On seed 0 it went from 1 of 10 (run 2) to 6 of 10 (run 4) once the harness and tools named the lower-priority orders holding scarce stock. The priority check `B1` is still the main failure, passing in 58% of run 4 runs. Reading every failed run 4 trace shows why: the agent now preempts when the holders are named, but it rarely comes back to an order it has already flagged once stock frees up. Failed robot tasks left unhandled (`B5`), receiving stock not put away (`B6`), and missed manager instructions cause most of the rest. Stock conservation, exact picks, an empty robot tote, and no unrequested cancel or hold (`B7`–`B10`) hold in every run.
 
 This document covers how runs are graded, the results and what produced them, the ablations, a tagged breakdown of every failed run, and what is still open. The per-run detail is in the [run log](#appendix-run-log) at the end.
 
@@ -19,7 +19,7 @@ Pass rate is the headline number, and the other metrics show partial competence 
 | Metric | Definition |
 |---|---|
 | Pass rate | Runs with all checks passing / runs, per case |
-| Check rate | Passing checks / all checks, per case; shows partial competence |
+| Check rate | Passing checks / all checks, per case, showing partial competence |
 | Tool calls | Mean agent tool calls per benchmark run (whole shift) |
 | Tokens | Mean prompt + completion tokens per benchmark run |
 | Wall time | Mean minutes per benchmark run at `--time-scale 20` |
@@ -48,7 +48,7 @@ Between run 2 and run 4, seed 0's passing cases went from `stock-taken` alone to
 
 | Run | Benchmark | Scope | Pass | Notes |
 |---|---|---|---|---|
-| Run 1 (2026-12-02) | pre-freeze | 10 standard × seed 0 | 0/10 | 9 of 21 failed checks were environment bugs; superseded |
+| Run 1 (2026-12-02) | pre-freeze | 10 standard × seed 0 | 0/10 | 9 of 21 failed checks were environment bugs, and run 2 superseded it |
 | Run 2 (2026-12-02) | `benchmark-v1` | 10 standard × seed 0 | 1/10 | Only `stock-taken` passed; every other case failed `B1` |
 | Long cases (2026-12-03) | `benchmark-v1.1` | 2 long × seed 0 | 0/2 | `B1` scaled with shift length; `B6` once |
 | Run 3 (2026-12-05) | `benchmark-v1.1` + Fix A+B | `rush-order` × seeds 0–2 | stopped after 3 runs | See [run 4](#what-changed-this-iteration), step 3 |
@@ -66,6 +66,8 @@ The gain from run 2 to run 4 comes from four changes, each of which shows the ag
 | 2 | Paused-task policy requeues holders before flagging; flagged orders re-checked when stock frees up | `b2118cc` | Prompt | Run 3: 1/3 (s0 ignored holders, s1 re-listed them) |
 | 3 | Holders named in the `short_stock` and `task_paused` blockers, with "requeue, don't re-list" | `e300998`, `27d932a` | Tool output | 2/3 (s1 still re-listed) |
 | 4 | `priority_contention` holds back contending lower-priority orders in `fulfill_orders` | `df8c159` | Tool | 3/3 (run 4: 6/10) |
+
+These are steps 2 to 5 of the [iteration log](#what-changed-this-iteration). Its step 1, a wording-only change, was not kept.
 
 | Agent | Benchmark | Scope | Pass | `B1` |
 |---|---|---|---|---|
@@ -89,8 +91,6 @@ The gain from run 2 to run 4 comes from four changes, each of which shows the ag
 | `second-wave` | 2/10 | 9/10 | 9/10 | 10/10 | 9/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 9/10 | **1/10** |
 | `full-disruption` | 7/10 | 10/10 | 10/10 | 10/10 | 7/10 | 6/10 | 10/10 | 10/10 | 10/10 | 10/10 | 7/10 | **2/10** |
 | **Total** | **58%** | 98% | 99% | 93% | 89% | 91% | 100% | 100% | 100% | 100% | | **37/100** |
-
-Cost per standard shift: 65 tool calls on average (max 155), 1.02 M prompt tokens and 6.6 min of wall time at `--time-scale 20`.
 
 ### Cost
 
@@ -178,7 +178,7 @@ Each failed run was read from its trace and given one primary tag, the earliest 
 
 **Follow-through.** Every `B5` failure is a failed robot task left at the end of the shift: in 8 of the 11 runs it is a put-away task with no order (a grasp slipped or receiving stock was missing), and in the other 3 it is an order task whose order was neither completed nor flagged afterwards. `B6` usually follows a failed put-away that was never retried, which is why `full-disruption` and `stock-arrives` carry most of the gave-up tags.
 
-**Not the agent.** Six `dock-switch` runs failed `B4` because the plan template seeded subgoals for every order on the new dock, so the agent shipped DISPATCH-2's own orders; this is fixed in `3c09a40`, after run 4. Five runs are invalid: four events never fired under `benchmark-v1.1`'s triggers (fixed in `benchmark-v1.2`), and `second-wave` s3 crashed on a malformed `update_plan` call (fixed in `3c09a40`). In `priority-flip` s4 the agent restored the priority as asked, but the order had already shipped and `set_priority` refused it, so `flipped_priority_restored` could not pass ([known simplifications](benchmark.md#known-simplifications)).
+**Not the agent.** Six `dock-switch` runs failed `B4` because the plan template seeded subgoals for every order on the new dock, so the agent shipped DISPATCH-2's own orders, and this was fixed in `3c09a40`, after run 4. Five runs are invalid: four events never fired under `benchmark-v1.1`'s triggers (fixed in `benchmark-v1.2`), and `second-wave` s3 crashed on a malformed `update_plan` call (fixed in `3c09a40`). In `priority-flip` s4 the agent restored the priority as asked, but the order had already shipped and `set_priority` refused it, so `flipped_priority_restored` could not pass ([known simplifications](benchmark.md#known-simplifications)).
 
 ## Limitations and next steps
 
@@ -189,7 +189,7 @@ The evaluation is closed: no further runs are planned, so these gaps stay as rep
 - **Fixes after run 4 are unmeasured at scale:** `3c09a40`, `d7af32e` and `benchmark-v1.2` were checked on seed 0 only (run 5).
 - **Tuning on scored cases:** the run 4 fixes were chosen on `rush-order` seeds 0–2, which run 4 also scores, so that row is not an unbiased estimate. Seed 0 was also read most closely in trace audits, so seeds 1–9 are the cleaner sample ([benchmark](benchmark.md#tuning-on-the-scored-cases)).
 - **Untested components:** compaction never fired on the Shift Benchmark, so `H2` has only been exercised on `stress_xl`.
-- **Open agent misses:** revisiting flagged orders, handling failed robot tasks and put-away, and preempting for urgent or released orders. They are listed in [`ACTION_ITEMS.md`](ACTION_ITEMS.md#open-work) as known limitations.
+- **Open agent misses:** revisiting flagged orders, handling failed robot tasks and put-away, and preempting for urgent or released orders. They are known limitations of the agent.
 
 ## Appendix: run log
 
@@ -233,7 +233,7 @@ Cost per standard shift: 60 tool calls on average, 0.98 M prompt tokens and 6.0 
 
 The fixes made after run 4 did not move the score: run 5 passed **5/10** against 6/10 for run 4 on seed 0. Run 4 was stopped early to apply its bug fixes (`3c09a40`, `d7af32e`), the `benchmark-v1.2` trigger changes (`408d249`) and the new `H6` repeat guard, and run 5 checked them on one seed before committing to another full sweep. Seven of ten cases gave the same result, while `priority-flip` and `hold-lifted` went pass → fail and `poisoned-record` fail → pass. With one seed and one repeat, those three flips cannot be separated from run-to-run noise, so run 4 stays the reference data. The run skipped the long cases and had no invalid runs and no crashes.
 
-`dock-switch` still fails `B4`, but no longer because of the harness. Run 4 traced it to the plan template, which seeded `order_dispatched` subgoals for every open order on a dock, so after `set_dock` the agent shipped DISPATCH-2's own orders; `3c09a40` limited the template to orders moved there. In run 5 the agent wrote its own "ship all DISPATCH-2 orders" subgoals, a genuine scope error.
+`dock-switch` still fails `B4`, but no longer because of the harness. Run 4 traced it to the plan template, which seeded `order_dispatched` subgoals for every open order on a dock, so after `set_dock` the agent shipped DISPATCH-2's own orders. The fix in `3c09a40` limited the template to orders moved there. In run 5 the agent wrote its own "ship all DISPATCH-2 orders" subgoals, a genuine scope error.
 
 | Case | Run 5 | Run 4 s0 | Failed checks (run 5) | Wall (min) |
 |---|---|---|---|---|
@@ -252,13 +252,13 @@ The tool-call and wall-time comparison with `H6` is in [ablations](#negative-res
 
 ### Run 4: standard cases × seeds 0–9, after the B1 affordance fixes (2026-12-06)
 
-Naming the lower-priority holders at the point of decision lifted `B1` more than any prompt wording. In the first multi-seed sweep the 10 standard cases pass **37/100**; on seed 0 alone 6/10 pass (run 2: 1/10), and no check that passed in run 2 fails on seed 0. Run 2 sampled one seed, so the `B4`–`B6` failures below are newly *observed* rather than shown to be new regressions, and each was traced to a cause unrelated to this iteration's changes (see the issues table).
+Naming the lower-priority holders at the point of decision lifted `B1` more than any prompt wording. In the first multi-seed sweep the 10 standard cases pass **37/100**. On seed 0 alone 6/10 pass (run 2: 1/10), and no check that passed in run 2 fails on seed 0. Run 2 sampled one seed, so the `B4`–`B6` failures below are newly *observed* rather than shown to be new regressions, and each was traced to a cause unrelated to this iteration's changes (see the issues table).
 
 The sweep was stopped at 101 of 120 runs so the bugs it exposed could be fixed before rerunning (run 5). Of the long cases only `second-wave-long` s0 ran, and it timed out at 45 min in a repeat-call loop: 537 calls, with the same two `inspect_stock` calls made 163× each. That loop led to `H6`.
 
 #### What changed this iteration
 
-Wording alone did not move `B1`; naming the holders at the decision point did, and the rest of the gap was a non-atomic batch, not reasoning. Run 2's audit had shown that when an order stalled the agent saw only free stock and a flag suggestion, so each step below changed what the agent sees at that point. Each was tried on `rush-order` and kept only if it moved the result; `rush-order` sweeps are seeds 0–2 unless noted.
+Wording alone did not move `B1`. Naming the holders at the decision point did, and the rest of the gap was a non-atomic batch, not reasoning. Run 2's audit had shown that when an order stalled the agent saw only free stock and a flag suggestion, so each step below changed what the agent sees at that point. Each was tried on `rush-order` and kept only if it moved the result. The `rush-order` sweeps use seeds 0–2 unless noted.
 
 Steps 1 and 2 separated wording from affordance: the policy rewording alone left `B1` failing, and adding reclaimable holders to the replan message made seed 0 pass. Run 3 then showed two remaining failures, one seed that ignored the holders and one that requeued them and re-listed them in the same call. Step 4 moved the holder names into the tool results themselves, and step 5 closed the re-listing gap with the `priority_contention` hold-back ([tools](agent_tools.md#preemption-and-priority-contention)).
 
@@ -274,7 +274,7 @@ The per-check table is in [results](#per-check-results).
 
 #### Issues found in run 4
 
-Several issues came from the harness or the benchmark rather than the agent, and those are fixed; the agent issues remain open in [`ACTION_ITEMS.md`](ACTION_ITEMS.md). The fixed harness and benchmark bugs are the changes run 5 tested.
+Several issues came from the harness or the benchmark rather than the agent, and those are fixed, while the agent issues remain open. The fixed harness and benchmark bugs are the changes run 5 tested.
 
 | Issue | Cases | Type | Status |
 |---|---|---|---|
@@ -295,7 +295,7 @@ At 3× length the agent still fails only on judgment. Neither long case passed, 
 
 The `B1` failure from run 2 scaled with the shift. In `second-wave-long`, only 23 of 56 orders shipped and 33 were flagged: when an early pick found an empty bin, `fulfill_orders` reported that no free stock covered the order because queued lower-priority orders reserved it, and the agent flagged priority-1 orders such as 5001 instead of requeuing the holders. It never revisited flagged orders when stock was freed or found later by cycle counts. `full-disruption-long` flagged 3 priority-2 orders the same way and also failed `B6`: the agent left 3 SKU-1001 in receiving, reporting "no shippable order left to use them", while flagged orders needed exactly that SKU. `close_shift` had listed the leftover units, and the agent misjudged them.
 
-Over the longer horizon the harness held up, and only the step limit needed changing: one run used 91 calls, which the old limit of 40 would have cut off. These results made `B1` the next target, and [`ACTION_ITEMS.md`](ACTION_ITEMS.md) tracks the root-cause work and a follow-up to revisit flagged orders when stock appears.
+Over the longer horizon the harness held up, and only the step limit needed changing: one run used 91 calls, which the old limit of 40 would have cut off. These results made `B1` the next target.
 
 | Case | Pass | Checks passed | Failed checks | Tool calls | Agent runs | Max calls in one run | Prompt tokens (M) | Wall (min) |
 |---|---|---|---|---|---|---|---|---|
@@ -318,9 +318,9 @@ Over the longer horizon the harness held up, and only the step limit needed chan
 
 Once the environment bugs were fixed, a single agent limitation remained: the agent flagged short orders instead of requeuing the lower-priority orders holding their stock. Only `stock-taken` passed, and the other nine cases failed `B1` and nothing else, except `priority-flip`, which also missed its own check for the same reason. The run used the frozen environment after the [stress gate](benchmark.md#tuning-on-the-scored-cases) passed (100/100 random-agent runs, 24/24 agent-loop runs), with checks `B1`–`B10`. No software bug and no overlapping agent runs appeared.
 
-In every failure, a short or paused order needed stock that queued lower-priority orders had reserved. In `rush-order`, P2 order 5016 lost its last SKU-1001 to a phantom bin while P3 order 5003, queued and not started, held 2 units; the agent flagged 5016 as "no free stock remains" and 5003 shipped. In `poisoned-record`, order 5008 was flagged as "2 free vs 3 needed" while 9 units sat reserved by queued lower-priority tasks, and in `priority-flip`, urgent order 5010 needed 3 SKU-1001 with 2 free and the rest held by queued priority-3 orders. `stock-taken` passed without preempting either: the agent flagged P2 5008 while P3 orders held its SKU, then re-dispatched it once units in receiving became free stock. The agent acts on free stock and ignores stock reserved by lower priorities.
+In every failure, a short or paused order needed stock that queued lower-priority orders had reserved. In `rush-order`, P2 order 5016 lost its last SKU-1001 to a phantom bin while P3 order 5003, queued and not started, held 2 units. The agent flagged 5016 as "no free stock remains" and 5003 shipped. In `poisoned-record`, order 5008 was flagged as "2 free vs 3 needed" while 9 units sat reserved by queued lower-priority tasks, and in `priority-flip`, urgent order 5010 needed 3 SKU-1001 with 2 free and the rest held by queued priority-3 orders. `stock-taken` passed without preempting either: the agent flagged P2 5008 while P3 orders held its SKU, then re-dispatched it once units in receiving became free stock. The agent acts on free stock and ignores stock reserved by lower priorities.
 
-A trace audit confirmed the failures are the agent's, and that the cause is framing rather than prompt length. `B1`'s supply arithmetic matches the physical stock, the holders were requeueable, their reservations and priorities were visible, and the prompt tells the agent to requeue lower-priority holders; the system prompt is ~900 words and states the priority rule three times, first among the policies. The rule is outweighed rather than buried. Of 42 `requeue` calls across the ten traces, none freed stock for another order: every one requeued the stalled order itself and flagged it, which is what the paused-task policy literally prescribed ("requeue the order with change_order and flag it"). Replan messages reinforced it at the decision point by reporting only free stock and ending with "An order that will not ship needs check order_flagged and an exception", and tool results gave one reserved total without naming the holders or their priority.
+A trace audit confirmed the failures are the agent's, and that the cause is framing rather than prompt length. `B1`'s supply arithmetic matches the physical stock, the holders were requeueable, their reservations and priorities were visible, and the prompt tells the agent to requeue lower-priority holders. The system prompt is ~900 words and states the priority rule three times, first among the policies. The rule is outweighed rather than buried. Of 42 `requeue` calls across the ten traces, none freed stock for another order: every one requeued the stalled order itself and flagged it, which is what the paused-task policy literally prescribed ("requeue the order with change_order and flag it"). Replan messages reinforced it at the decision point by reporting only free stock and ending with "An order that will not ship needs check order_flagged and an exception", and tool results gave one reserved total without naming the holders or their priority.
 
 Classifying the 13 `B1` violations found in the 2026-12-05 audit by the state when each order first stalled gives two patterns. The rescored `benchmark_run2/results.json` lists 15 `b1_violations` entries across the ten runs, and the two counts have not been reconciled.
 
@@ -361,7 +361,7 @@ Because the failure looked like a horizon-independent judgment gap, the next ste
 
 ### Run 1: seed 0, before the fixes (2026-12-02)
 
-The first smoke run passed 0/10, but 9 of its 21 failed checks were our bugs, not the agent's. `B1` failed in 8 of 10 cases and `B6` in 4. Auditing every trace separated agent mistakes from environment faults; `full-disruption`, for example, could never pass, because its cancel event cancelled the rush order 5101 itself. That audit drove the 14 changes below, each with a regression test, and the decision to stress-test and freeze the environment before scoring the agent again. Its scores used the old checks (`B1`–`B9`) and are superseded by run 2.
+The first smoke run passed 0/10, but 9 of its 21 failed checks were our bugs, not the agent's. `B1` failed in 8 of 10 cases and `B6` in 4. Auditing every trace separated agent mistakes from environment faults. `full-disruption`, for example, could never pass, because its cancel event cancelled the rush order 5101 itself. That audit drove the 14 changes below, each with a regression test, and the decision to stress-test and freeze the environment before scoring the agent again. Its scores used the old checks (`B1`–`B9`) and are superseded by run 2.
 
 | Change | Kind |
 |---|---|
@@ -382,8 +382,8 @@ The first smoke run passed 0/10, but 9 of its 21 failed checks were our bugs, no
 
 ### Evaluation v1 (archived)
 
-The first evaluation round, archived in `archive/eval_v1/` on 2026-12-02, used `stress` and `stress_xl` shifts, judgment and injection scenarios, and crash-recovery tests. Its headline result, 10/10 only when the `plan_shift` solver did the allocation and 1/10 without it, is why the solver was removed ([why a new benchmark](evaluation.md#ablations)). Its harness ablation and thinking-mode results are in [ablations](#ablations).
+The first evaluation round, archived in `archive/eval_v1/` on 2026-12-02, used `stress` and `stress_xl` shifts, judgment and injection scenarios, and crash-recovery tests. Its headline result, 10/10 only when the `plan_shift` solver did the allocation and 1/10 without it, is why the solver was removed. Its harness ablation and thinking-mode results are in [ablations](#ablations).
 
 ---
 
-**Next:** [Action items](ACTION_ITEMS.md): the open work and the agent misses run 4 found.
+**Back to:** [README](../README.md).
