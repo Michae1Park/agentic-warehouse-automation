@@ -81,9 +81,11 @@ There is no memory across shifts, by design. Warehouse conditions change too muc
 
 The agent runs on Qwen3.8-27B with FP8 weights, served by vLLM on the same NVIDIA L40S (46 GB) as Isaac Sim. One open-weights model does both reasoning and vision, which keeps the whole stack on one local GPU with no external API.
 
-The GPU budget sets most of the serving choices. The model takes about 34.5 GB at 75% GPU memory, Isaac Sim about 7 GB and a policy server about 1.3 GB, which leaves little headroom on 46 GB. That fixes the context at 32k tokens and at most 4 concurrent sequences. A 27B model at FP8 was the largest that fit next to the simulator.
+The GPU budget sets most of the serving choices. vLLM reserves about 34.5 GB (75% of the card) for weights and cache, Isaac Sim takes about 7 GB, and a policy server about 1.3 GB, which leaves little headroom on 46 GB. A 27B model at FP8 was the largest that fit next to the simulator, and the remaining memory caps the context at 32k tokens and the server at 4 concurrent sequences.
 
-Thinking mode is off. On the earlier static benchmark, per-call thinking budgets of 128 and 256 tokens made shifts 1.7× slower without moving any check beyond sampling noise ([case study](casestudy.md)). The agent's failures came from what it saw when it decided, not from how long it reasoned, which is why the priority fixes changed what the harness and tools show rather than the model ([evaluation](evaluation.md#what-brought-the-improvement)). Temperature is 0.2 to keep runs repeatable while still letting the benchmark measure run-to-run variance across seeds.
+Thinking mode is off. On the earlier static benchmark, per-call thinking budgets of 128 and 256 tokens made shifts 1.7× slower without moving any check beyond sampling noise ([ablations](evaluation.md#thinking-mode-stress_xl)). The agent's failures came from what it saw when it decided, not from how long it reasoned, so the priority fixes changed what the harness and tools show rather than the model ([evaluation](evaluation.md#what-brought-the-improvement)).
+
+Temperature is 0.2, low enough for repeatable runs but not zero. A seed fixes the shift, not the model's sampling, so a rerun of the same case and seed can still differ.
 
 | Setting | Value | Why |
 |---|---|---|
