@@ -24,7 +24,7 @@ A warehouse agent takes a single chat request and carries out warehouse workflow
 
 Tested on deliberately challenging warehouse shifts with changing conditions and injected failures, the agent never loses track of stock and completes roughly 9 out of 10 follow-up tasks. Allocating scarce stock among competing orders remains its main weakness, although the latest changes more than doubled its success rate on this task ([results](#evaluation)).
 
-The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent).
+<!-- The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent). -->
 
 <p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent prioritizes 5 orders, ships 3 and flags the 2 it can't fill, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
 
@@ -265,8 +265,9 @@ The docs explain how the agent is designed and tested, in reading order:
 ### 1. Configure
 
 ```bash
-git clone https://github.com/Michae1Park/agentic-warehouse-automation.git && cd agentic-warehouse-automation
-cp .env.example .env                        # ROBOT_BACKEND=mock for fast mode
+git clone https://github.com/Michae1Park/agentic-warehouse-automation.git
+cd agentic-warehouse-automation
+cp .env.example .env    # ROBOT_BACKEND=mock for fast mode
 ```
 
 There are two ways to run it: the full Isaac demo, or the mock robot without the simulator.
@@ -274,7 +275,8 @@ There are two ways to run it: the full Isaac demo, or the mock robot without the
 ### 2. Run the Isaac demo
 
 ```bash
-scripts/demo.sh                             # high graphics, WebRTC, CPU-pinned, GPU budget check
+# high graphics, WebRTC, CPU-pinned, GPU budget check
+scripts/demo.sh
 ```
 
 `demo.sh` checks free GPU memory before starting:
@@ -285,7 +287,8 @@ scripts/demo.sh                             # high graphics, WebRTC, CPU-pinned,
 ### 3. Or run without the simulator
 
 ```bash
-docker compose up -d                        # postgres, vLLM, backend, dashboard on http://localhost:5173
+# postgres, vLLM, backend, dashboard on http://localhost:5173
+docker compose up -d
 ```
 
 ### 4. Evaluate
@@ -293,10 +296,17 @@ docker compose up -d                        # postgres, vLLM, backend, dashboard
 The main evaluation is the [Shift Benchmark](docs/benchmark.md#running-it), run against a local backend with the mock robot:
 
 ```bash
-scripts/eval_backend.sh start                                # local backend, mock robot
-python3 eval/benchmark.py --cases rush-order --seeds 0      # smoke run; no flags = all cases × seeds 0–9
-python3 eval/run_eval.py --seeds 1 2 3 --orders 8            # older fulfillment-KPI harness, mock robot
-python3 eval/vlm_eval.py                                     # bin perception, needs the isaac profile
+# local backend, mock robot
+scripts/eval_backend.sh start
+
+# smoke run; no flags = all cases × seeds 0–9
+python3 eval/benchmark.py --cases rush-order --seeds 0
+
+# older fulfillment-KPI harness, mock robot
+python3 eval/run_eval.py --seeds 1 2 3 --orders 8
+
+# bin perception, needs the isaac profile
+python3 eval/vlm_eval.py
 ```
 
 <details>
@@ -319,7 +329,8 @@ Isaac mode can also run directly through Docker Compose, without the GPU budget 
 
 ```bash
 echo -e "ROBOT_BACKEND=isaac\nSIM_URL=http://localhost:8020" >> .env
-docker compose --profile isaac up -d        # add ISAAC_ARGS="--livestream --graphics high" for WebRTC
+# add ISAAC_ARGS="--livestream --graphics high" for WebRTC
+docker compose --profile isaac up -d
 ```
 
 WebRTC livestream ports:
