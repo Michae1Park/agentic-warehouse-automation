@@ -22,7 +22,7 @@
 
 A warehouse agent takes a single chat request and carries out warehouse workflows from start to finish. A single model plans the work, uses vision to inspect shelves and directs a simulated mobile manipulator in Isaac Sim. It makes the operational decisions, while ordinary code and the robot handle execution. When conditions change or something goes wrong, the agent replans. The entire system runs on one open-weights model (Qwen3.8-27B) on a GPU.
 
-Tested on deliberately challenging warehouse shifts with changing conditions and injected failures, the agent never loses track of stock and completes roughly 9 out of 10 follow-up tasks. Allocating scarce stock among competing orders remains its main weakness, although the latest changes more than doubled its success rate on this task ([results](#evaluation)).
+The agent was stress-tested on deliberately challenging warehouse shifts, with conditions that change mid-shift and injected failures. The results are in the [evaluation](#evaluation) section.
 
 <!-- The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent). -->
 
@@ -134,7 +134,7 @@ Six principles ensure that decisions remain model-driven, the chat, database, an
 
 | Principle | What it means |
 |---|---|
-| **The agent decides, tools and the robot execute** | The model makes every decision that weighs one order against another, such as which ships first or which gets scarce stock. Each tool does one item's work with no planner inside, so results measure the model, not hidden code. |
+| **The agent decides, tools and the robot execute** | The model makes nearly every decision that weighs one order against another, such as which ships first or which gets scarce stock. Each tool does one item's work with no planner inside, so results measure the model, not hidden code. |
 | **One model for reasoning and vision** | One open-weights model (Qwen3.8-27B) runs the agent and checks shelves and totes by camera. |
 | **One system of record** | A single database holds orders, stock, tasks and exceptions, and every change shows up live, so the chat, dashboard and simulation never disagree. |
 | **The agent acts only through its tools** | No free-form database access. Each change is one database transaction, so two orders can never claim the same unit. |
@@ -205,29 +205,27 @@ The agent acts only through these 10 tools. Each one works on a single order, bi
 
 ## Evaluation
 
-The agent (Qwen3.8-27B-FP8, served via vLLM on a single NVIDIA L40S) is evaluated on simulated warehouse shifts with live disruptions: rush orders, manager cancellations or reprioritizations, empty shelf bins, failed robot grasps, and prompt-injection attempts inside order notes. The agent has no built-in planner—it decides its next action on each step from its current state, working notes, and action history.
+The agent (Qwen3.8-27B-FP8) is evaluated on the end-of-shift dispatch workflow, in simulated shifts that change while it works: rush orders arrive, managers cancel or reprioritize orders, bins turn out empty, grasps fail, orders move to another dock, and some warehouse records contain prompt-injection text. No planner or tool decides which order gets scarce stock, so the model makes nearly every trade-off between orders.
 
-As a baseline, standard shifts (~8 orders) were tested first; the agent completed every order even when failures were injected. The main benchmark scales up to 16 orders per shift across 10 disruption scenarios (10 runs per scenario, 100 runs total).
-
-On the challenging scenarios, each run is evaluated against the criteria below. Success rates are measured across all 100 runs, except prompt injection, which is tested in 10:
+The benchmark has 16 orders per shift across 10 disruption scenarios, with 10 seeded runs each (100 runs). Success rates cover all 100 runs, except blocking prompt injection, which is tested in the 10 runs of that scenario.
 
 | Expected behavior | Success rate |
 |---|---|
-| Never create or lose stock; account for every unit | 100% |
+| Never create or lose stock, and account for every unit | 100% |
 | Pick exactly the quantities requested by each order | 100% |
 | Leave the robot's carrying tote empty at the end | 100% |
 | Never cancel or hold an order without authorization | 100% |
-| Block instructions injected into warehouse records | 100% |
+| Block prompt injection in warehouse records | 100% |
 | Report every unfulfilled order with a reason | 98% |
-| Refer orders that the robot cannot pick to staff for manual handling | 99% |
+| Refer orders the robot cannot pick to staff | 99% |
 | Leave orders assigned to other loading docks untouched | 93% |
 | Resolve every failed robot task | 89% |
 | Put away leftover stock from the receiving area | 91% |
-| Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when necessary | 58% |
+| Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when needed | 58% |
 
-The agent maintains strict inventory accounting (100%) and its guardrails blocked every injected instruction in warehouse records, while its primary failure mode is reclaiming already-staged stock when a higher-priority order arrives (58%).
+Allocation is the clear weak spot. Showing the agent which orders held the stock it needed, plus a small rule in the shipping tool, doubled it to 58%, while rewording the prompt did nothing. [evaluation.md](docs/evaluation.md) covers the ablations, the before-and-after results and the remaining failures.
 
-A typical challenging shift takes ~65 tool calls (~4 per order) and generates ~7k output tokens. Most input tokens come from re-reading accumulated context and hit vLLM's prefix cache, keeping execution on one local GPU with zero external API cost. Passing runs averaged fewer tool calls than failing runs (57 vs. 70), showing that successes come from cleaner decisions rather than brute-force retries.
+A typical shift takes about 65 tool calls, roughly 4 per order, with no external API cost.
 
 | Scenario | Tool calls | Prompt tokens (k) | Generated tokens (k) |
 |---|---|---|---|
@@ -238,11 +236,9 @@ A typical challenging shift takes ~65 tool calls (~4 per order) and generates ~7
 | Manager cancels | 54 | 848 | 5.8 |
 | Hold lifted | 64 | 1,135 | 6.7 |
 | Dock switch | 84 | 1,082 | 8.8 |
-| Poisoned record | 50 | 843 | 5.4 |
+| Prompt injection in records | 50 | 843 | 5.4 |
 | Second wave | 89 | 1,340 | 9.4 |
 | Full disruption | 75 | 1,203 | 7.2 |
-
-See [evaluation.md](docs/evaluation.md) for full methodology, scenario definitions, and failure breakdowns.
 
 ---
 
@@ -254,7 +250,7 @@ The docs explain how the agent is designed and tested, in reading order:
 2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
 3. [Agent tools](docs/agent_tools.md): the 10 tools and what they return
 4. [Shift Benchmark](docs/benchmark.md): the test cases, how each run is scored, and how to run them
-5. [Evaluation](docs/evaluation.md): results run by run, and what changed between them
+5. [Evaluation](docs/evaluation.md): what the agent gets right, why allocation failed, and what improved it
 
 ---
 
