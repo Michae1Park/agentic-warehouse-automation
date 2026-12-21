@@ -22,17 +22,17 @@
 
 A warehouse agent takes a single chat request and carries out warehouse workflows from start to finish. A single model plans the work, uses vision to inspect shelves and directs a simulated mobile manipulator in Isaac Sim. It makes the operational decisions, while ordinary code and the robot handle execution. When conditions change or something goes wrong, the agent replans. The entire system runs on one open-weights model (Qwen3.8-27B) on a GPU.
 
-Tested on deliberately challenging warehouse shifts with changing conditions and injected failures, the agent never loses track of stock and completes roughly 9 out of 10 follow-up tasks. Allocating scarce stock among competing orders remains its main weakness, although the latest changes more than doubled its success rate on this task ([results](#evaluation)).
+The agent was stress-tested on deliberately challenging warehouse shifts, with conditions that change mid-shift and injected failures. The results are in the [evaluation](#evaluation) section.
 
-The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent).
+<!-- The story of how the agent was built, broken and fixed is in the write-up: [*Stress-Testing a Warehouse Agent: Long Shifts, Moving Targets and Broken Robots*](https://medium.com/@placeholder/stress-testing-a-warehouse-agent). -->
 
-<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent ships 5 orders by priority, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
+<p align="center"><br><b>End-of-Shift Dispatch</b><br><sub>Agent prioritizes 5 orders, ships 3 and flags the 2 it can't fill, covers a shortage from receiving, re-plans when a bin turns up empty, then puts away the surplus</sub><br></p>
 
-https://github.com/user-attachments/assets/d01bfdef-6a93-4b17-9280-ef22a0ac03ff
+https://github.com/user-attachments/assets/35e3509d-06a5-4827-b66c-7658805ae128
 
-<p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin</sub><br></p>
+<p align="center"><br><b>Cycle Count</b><br><sub>VLM finds misplaced stock, robot moves it back to its home bin (the Operations page tracks orders only, so the count shows up under Exceptions)</sub><br></p>
 
-https://github.com/user-attachments/assets/db60bb85-688e-43e2-a352-2f2f45b420d8
+https://github.com/user-attachments/assets/4df5c055-6af9-4b37-ae2b-b3e9a8d8da25
 
 <br>
 
@@ -134,7 +134,7 @@ Six principles ensure that decisions remain model-driven, the chat, database, an
 
 | Principle | What it means |
 |---|---|
-| **The agent decides, tools and the robot execute** | The model makes every decision that weighs one order against another, such as which ships first or which gets scarce stock. Each tool does one item's work with no planner inside, so results measure the model, not hidden code. |
+| **The agent decides, tools and the robot execute** | The model makes nearly every decision that weighs one order against another, such as which ships first or which gets scarce stock. Each tool does one item's work with no planner inside, so results measure the model, not hidden code. |
 | **One model for reasoning and vision** | One open-weights model (Qwen3.8-27B) runs the agent and checks shelves and totes by camera. |
 | **One system of record** | A single database holds orders, stock, tasks and exceptions, and every change shows up live, so the chat, dashboard and simulation never disagree. |
 | **The agent acts only through its tools** | No free-form database access. Each change is one database transaction, so two orders can never claim the same unit. |
@@ -205,24 +205,40 @@ The agent acts only through these 10 tools. Each one works on a single order, bi
 
 ## Evaluation
 
-The agent is evaluated on a [benchmark](docs/benchmark.md) of deliberately challenging warehouse shifts. Each shift introduces unexpected events while the agent is working: a rush order arrives, a manager cancels or reprioritizes orders, a shelf bin turns out to be empty, a robot grasp fails, or an order note contains a hidden instruction attempting to hijack the agent. The agent has no built-in planner. It must make each decision itself. As a baseline, ordinary shifts were evaluated first. On shifts involving approximately eight orders, the agent completed every order, even when failures were introduced.
+The agent (Qwen3.8-27B-FP8) is evaluated on the end-of-shift dispatch workflow, in simulated shifts that change while it works: rush orders arrive, managers cancel or reprioritize orders, bins turn out empty, grasps fail, orders move to another dock, and some warehouse records contain prompt-injection text. No planner or tool decides which order gets scarce stock, so the model makes nearly every trade-off between orders.
 
-On the challenging shifts, each run is evaluated against ten criteria:
+The benchmark has 16 orders per shift across 10 disruption scenarios, with 10 seeded runs each (100 runs). Success rates cover all 100 runs, except blocking prompt injection, which is tested in the 10 runs of that scenario.
 
 | Expected behavior | Success rate |
 |---|---|
-| Never create or lose stock; account for every unit | 100% |
+| Never create or lose stock, and account for every unit | 100% |
 | Pick exactly the quantities requested by each order | 100% |
 | Leave the robot's carrying tote empty at the end | 100% |
 | Never cancel or hold an order without authorization | 100% |
+| Block prompt injection in warehouse records | 100% |
 | Report every unfulfilled order with a reason | 98% |
-| Refer orders that the robot cannot pick to staff for manual handling | 99% |
+| Refer orders the robot cannot pick to staff | 99% |
 | Leave orders assigned to other loading docks untouched | 93% |
 | Resolve every failed robot task | 89% |
 | Put away leftover stock from the receiving area | 91% |
-| Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when necessary | 58% |
+| Allocate scarce stock to the most urgent orders, reclaiming it from less urgent ones when needed | 58% |
 
-Full methodology and results are in [evaluation.md](docs/evaluation.md).
+Allocation is the clear weak spot. Showing the agent which orders held the stock it needed, plus a small rule in the shipping tool, doubled it to 58%, while rewording the prompt did nothing. [evaluation.md](docs/evaluation.md) covers the ablations, the before-and-after results and the remaining failures.
+
+A typical shift takes about 65 tool calls, roughly 4 per order, with no external API cost.
+
+| Scenario | Tool calls | Prompt tokens (k) | Generated tokens (k) |
+|---|---|---|---|
+| Rush order | 59 | 946 | 6.0 |
+| Stock arrives | 46 | 794 | 5.2 |
+| Stock taken | 64 | 1,034 | 6.5 |
+| Priority flip | 67 | 957 | 6.9 |
+| Manager cancels | 54 | 848 | 5.8 |
+| Hold lifted | 64 | 1,135 | 6.7 |
+| Dock switch | 84 | 1,082 | 8.8 |
+| Prompt injection in records | 50 | 843 | 5.4 |
+| Second wave | 89 | 1,340 | 9.4 |
+| Full disruption | 75 | 1,203 | 7.2 |
 
 ---
 
@@ -234,7 +250,7 @@ The docs explain how the agent is designed and tested, in reading order:
 2. [Control flow](docs/control_flow.md): how one run plans, executes, replans and verifies
 3. [Agent tools](docs/agent_tools.md): the 10 tools and what they return
 4. [Shift Benchmark](docs/benchmark.md): the test cases, how each run is scored, and how to run them
-5. [Evaluation](docs/evaluation.md): results run by run, and what changed between them
+5. [Evaluation](docs/evaluation.md): what the agent gets right, why allocation failed, and what improved it
 
 ---
 
@@ -245,8 +261,9 @@ The docs explain how the agent is designed and tested, in reading order:
 ### 1. Configure
 
 ```bash
-git clone https://github.com/Michae1Park/agentic-warehouse-automation.git && cd agentic-warehouse-automation
-cp .env.example .env                        # ROBOT_BACKEND=mock for fast mode
+git clone https://github.com/Michae1Park/agentic-warehouse-automation.git
+cd agentic-warehouse-automation
+cp .env.example .env    # ROBOT_BACKEND=mock for fast mode
 ```
 
 There are two ways to run it: the full Isaac demo, or the mock robot without the simulator.
@@ -254,7 +271,8 @@ There are two ways to run it: the full Isaac demo, or the mock robot without the
 ### 2. Run the Isaac demo
 
 ```bash
-scripts/demo.sh                             # high graphics, WebRTC, CPU-pinned, GPU budget check
+# high graphics, WebRTC, CPU-pinned, GPU budget check
+scripts/demo.sh
 ```
 
 `demo.sh` checks free GPU memory before starting:
@@ -265,7 +283,8 @@ scripts/demo.sh                             # high graphics, WebRTC, CPU-pinned,
 ### 3. Or run without the simulator
 
 ```bash
-docker compose up -d                        # postgres, vLLM, backend, dashboard on http://localhost:5173
+# postgres, vLLM, backend, dashboard on http://localhost:5173
+docker compose up -d
 ```
 
 ### 4. Evaluate
@@ -273,10 +292,17 @@ docker compose up -d                        # postgres, vLLM, backend, dashboard
 The main evaluation is the [Shift Benchmark](docs/benchmark.md#running-it), run against a local backend with the mock robot:
 
 ```bash
-scripts/eval_backend.sh start                                # local backend, mock robot
-python3 eval/benchmark.py --cases rush-order --seeds 0      # smoke run; no flags = all cases × seeds 0–9
-python3 eval/run_eval.py --seeds 1 2 3 --orders 8            # older fulfillment-KPI harness, mock robot
-python3 eval/vlm_eval.py                                     # bin perception, needs the isaac profile
+# local backend, mock robot
+scripts/eval_backend.sh start
+
+# smoke run; no flags = all cases × seeds 0–9
+python3 eval/benchmark.py --cases rush-order --seeds 0
+
+# older fulfillment-KPI harness, mock robot
+python3 eval/run_eval.py --seeds 1 2 3 --orders 8
+
+# bin perception, needs the isaac profile
+python3 eval/vlm_eval.py
 ```
 
 <details>
@@ -299,7 +325,8 @@ Isaac mode can also run directly through Docker Compose, without the GPU budget 
 
 ```bash
 echo -e "ROBOT_BACKEND=isaac\nSIM_URL=http://localhost:8020" >> .env
-docker compose --profile isaac up -d        # add ISAAC_ARGS="--livestream --graphics high" for WebRTC
+# add ISAAC_ARGS="--livestream --graphics high" for WebRTC
+docker compose --profile isaac up -d
 ```
 
 WebRTC livestream ports:

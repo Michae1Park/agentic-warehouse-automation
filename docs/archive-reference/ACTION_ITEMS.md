@@ -4,15 +4,15 @@ This is the working checklist for the project: the open work is finishing the Sh
 
 ## Open work
 
-The current goal is to finish the Shift Benchmark wrap-up on `benchmark-v1.2` without adding a solver: run the remaining experiments, iterate on the agent misses that run 4 found, and report what still fails as limitations ([results so far](evaluation.md#current-standing)).
+The evaluation is closed as of 2026-12-08: no more experiments or benchmark runs, only document cleanup. Run 4 is the final result, and what still fails is reported as limitations ([limitations](evaluation.md#limitations-and-next-steps)).
 
-**Wrap-up experiments**
-- [ ] **Case study data:** ~~before-changes sweep~~ done 2026-12-07 (run 6: 18/100, `B1` 27/100); failure-class tagging per stage; sampling params for appendix A; optional: long cases × 10 seeds, Shift Benchmark harness ablation
-- [ ] **Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H5 ablation on v1.2 (run 4 = final config); decide seeds/budget
-- [ ] **Full sweep:** run the agent × 12 cases × 10 seeds; run 4 covers the standard cases, the long cases are still missing; results → `docs/evaluation.md`
-- [ ] **Iterate:** fix the agent where it fails; anything still failing → Limitations
+**Wrap-up experiments** (dropped 2026-12-08, evaluation closed)
+- [x] **Case study data:** before-changes sweep done 2026-12-07 (run 6: 18/100, `B1` 27/100); run 4 failure tagging done 2026-12-08 ([error analysis](evaluation.md#error-analysis)). ~~long cases × 10 seeds, Shift Benchmark harness ablation~~ dropped
+- [x] ~~**Wrap-up experiments:** C0 baseline (no harness), tuning-step switches, H1–H5 ablation on v1.2~~ dropped; the `stress_xl` ablation is reported instead ([ablations](evaluation.md#ablations))
+- [x] ~~**Full sweep:** long cases × 10 seeds~~ dropped; long cases stay at seed 0
+- [x] ~~**Iterate:** fix the agent where it fails~~ dropped; remaining misses are limitations
 
-**Agent misses** (from run 4, [issues table](evaluation.md#issues-found-in-run-4))
+**Agent misses** (from run 4, [error analysis](evaluation.md#error-analysis)); known limitations, not being fixed
 - [ ] **B5:** failed robot tasks (grasp faults, receiving phantom) left unhandled
 - [ ] **B6:** receiving units not put away
 - [ ] **Revisit flagged orders** when stock is freed, received or found by a count, or a hold lifts (long-case finding; the Fix B sweep rule does not work → try a harness notification)
@@ -27,12 +27,20 @@ The current goal is to finish the Shift Benchmark wrap-up on `benchmark-v1.2` wi
 These items do not block the benchmark work; the robotics track is paused while the agent evaluation runs.
 
 **Agent / evals**
+- [x] **Demo re-record (2026-12-07):** `docs/videos/cycle-count-highlight-new.mp4` (scene `demo-cycle-count`) and `docs/videos/end-of-shift-highlight-new.mp4` (scene `demo-end-of-shift`, seed 0: ships 1042/1045/1044, flags 1046/1040, re-plans at the empty B-01-1, puts away surplus). README swap needs approval
+- [x] `count_stock` pairs a count shortfall with a matching surplus elsewhere and returns the home bin; put-away skips bins that reported `bin_full` in the last hour (Isaac cycle count now returns misplaced soup home)
+- [ ] Return-to-shelf retries 3× on `item_not_found: not in tote` (Isaac); stop retrying when the tote is empty
+- [ ] Agent reported a failed `move_stock` as done ("moved C-02-1 → A-01-1") while every relocation task failed
+- [ ] `unresolved_subgoal` exception repeats on every system event (7 identical rows in one shift)
+- [ ] End-of-shift demo take 5: after B-01-1 counted to 0, the agent moved the 2 free receiving SKU-1001 to B-01-1 before fixing 1044, then flagged 1044, requeued it and later picked it from B-01-1. Three extra mustard trips. Take 4 covered 1044 from receiving directly, so it is not consistent
+- [x] Isaac: mustard in the receiving tote was knocked flat by clutter dropped on top (9.6 cm wide lying down, gripper max 7.5 cm, 0 grasp options). With `--no-topple` pickables now stand in a spaced row on the robot side and clutter goes to the far side (4/4 picks at seed 0, was 1/4); a failed grasp also retries at ±10/±20 cm base offsets
+- [ ] **Operations page only counts orders:** Fulfilled, Completed and Awaiting fulfillment cover customer orders only, so a cycle count (inspection and relocation tasks, both succeeded) shows Fulfilled "—" and Completed (0). Add a "Tasks done" tile or a recent-tasks list so non-order work is visible (2026-12-08)
 - [ ] **MCP:** consider adding MCP for easy model swap and portability (discussion 2026-12-02: shared tool gateway; Claude as provider via the Anthropic SDK; MCP as an extra entry point)
 - [ ] **Compaction:** test H2 with a longer scenario; consider auto-closing subgoals to cut plan-update tool calls
 - [ ] **Triage variance:** don't refill a bin a count just corrected; guard against repeated identical lookups
-- [ ] **Harness ablation:** rerun H1–H5 on benchmark-v1.2, one switch off at a time via `--tunables` ([components](agent_design.md#harness-components)); expect H1 off ≈ no harness, since H3–H5 act on the plan ([dependency](agent_design.md#harness-components)); results → `docs/evaluation.md` (2026-12-05)
+- [x] ~~**Harness ablation:** rerun H1–H5 on benchmark-v1.2~~ dropped 2026-12-08 (evaluation closed); the `stress_xl` ablation is reported in [ablations](evaluation.md#ablations)
 - [ ] **Priority (idea, on hold):** real goal decomposition (state the target end state and allocation first, then derive subgoals with `depends_on` for intermediate states) and smarter context management as a possible B1 fix; today's "decomposition" is only the dock template plus checks (2026-12-05)
-- [ ] **Cost table:** from the next ablation (`eval/cost_report.py`)
+- [x] ~~**Cost table:** from the next ablation~~ dropped 2026-12-08; run 4 cost is in [evaluation](evaluation.md#cost)
 - [ ] **Durable inbox:** manager messages sent during a run sit in memory (`_inbox`, `backend/app/agent/loop.py`) and are lost if the backend crashes before the next iteration; persist them (e.g. through `agent_outbox`) and replay in `recover()` (2026-12-04)
 - [ ] **Trace store:** spans live in the business database (`agent_spans`); make the OpenTelemetry export the primary trace store with retention, and keep only a per-run summary in Postgres (2026-12-04)
 - [ ] **Serving:** `.env` no longer overrides `LLM_MAX_LEN` or `LLM_GPU_UTIL`, so Compose serves the defaults (32768, 0.75); rebuild the backend and restart Isaac

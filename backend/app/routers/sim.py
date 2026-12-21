@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from ..agent.loop import cancel_runs
 from ..config import TUNABLES_BASELINE, settings
 from ..db import fetch_all, fetch_one, pool
-from ..sim import benchmark, benchmark_checks
+from ..sim import benchmark, benchmark_checks, demos
 from ..sim.world import FaultConfig, world
 
 router = APIRouter(prefix="/sim", tags=["simulation"])
@@ -75,6 +75,8 @@ async def reset(request: ResetRequest, http_request: Request):
                     )
 
         faults = request.faults
+        if request.scenario in demos.SETUPS:
+            await demos.setup(conn, request.scenario)
         if request.scenario in benchmark.CASES:
             faults = await benchmark.setup(conn, request.scenario, request.seed)
         else:
@@ -93,6 +95,8 @@ async def reset(request: ResetRequest, http_request: Request):
             setattr(settings, name, getattr(request, name))
     missing = await world.load(request.seed, faults)
     missing += benchmark.physical_faults()
+    if request.scenario in demos.SETUPS:
+        missing += demos.physical_faults(world, request.scenario)
     if benchmark.spec:
         await benchmark.initial_state()
     for robot in http_request.app.state.robots.values():

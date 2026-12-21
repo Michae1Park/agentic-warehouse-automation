@@ -409,6 +409,23 @@ async def test_replan_counts_only_pickable_free_stock(clean_db):
     assert "Free stock: SKU-1001 2" in hint
 
 
+async def test_replan_says_whether_free_stock_covers_a_paused_order(clean_db):
+    await set_stock("SKU-1001", {"B-01-1": 1, "STAGING-1": 4})
+    await add_order(1, 2, {"SKU-1001": 3})
+    await make_plan({"id": "o1", "check": "order_dispatched", "order_id": 1})
+    await order_tools.fulfill_orders(CONTEXT, "DISPATCH-1", [1])
+    await fetch_one("UPDATE tasks SET status = 'planned', error = 'item_not_found: SKU-1001 not found at B-01-1; "
+                    "counted to 0' WHERE order_id = 1 RETURNING id")
+    await fetch_one("UPDATE task_steps SET status = 'skipped', args = args || '{\"missing\": true}' WHERE action = 'pick' "
+                    "AND args->>'location_id' = 'B-01-1' RETURNING id")
+    await fetch_one("UPDATE inventory SET quantity = 0, reserved = 0 WHERE location_id = 'B-01-1' AND sku = 'SKU-1001' "
+                    "RETURNING id")
+
+    hint = await feedback.trigger(CONVERSATION, "close_shift blocked: 1 task_paused", order_ids=[1])
+
+    assert "Paused orders: 1 short 1 SKU-1001 (B-01-1 empty, 2 already reserved for it), free stock covers it" in hint
+
+
 async def test_expected_blocker_does_not_force_a_revision(clean_db):
     await set_stock("SKU-1001", {"A-01-1": 1})
     await add_order(1, 1, {"SKU-1001": 2})
